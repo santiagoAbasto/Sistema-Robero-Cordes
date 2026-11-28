@@ -1,0 +1,270 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\ConsultaLinea;
+use App\Models\Material;
+use Illuminate\Support\Collection;
+
+/**
+ * Antecedentes: dado un pedido ya leido (lineas con material, forma y medidas),
+ * busca en TODO el historial las cotizaciones mas parecidas, de cualquier
+ * cliente, y las ordena para recomendar una como base.
+ *
+ * El pedido lo lee el InterpreteIA/LectorDeSolicitud, que ya existe. Esto es
+ * solo el motor de parecido: una consulta barata sobre consulta_lineas.
+ *
+ * QUE ES "PARECIDO" (decidido con Santiago el 28-11-2026):
+ *  - material y forma IGUALES (un material distinto no es la misma pieza).
+ *  - las medidas de seccion dentro de una tolerancia (±5% por defecto).
+ *  - el LARGO no entra en el parecido: la barra y el cano se cortan a medida,
+ *    y filtrar por largo dejaria afuera la misma pieza con otro corte.
+ *
+ * COMO SE ORDENA: primero la que cubre mas renglones del pedido; a igualdad,
+ * la de estado mas firme (una Vendida pesa mas que un borrador), despues la de
+ * medidas mas cercanas, y al final la mas reciente.
+ */
+class BuscadorDeAntecedentes
+{
+    /** Las medidas que definen la pieza. El largo no: se corta a medida. */
+    public const MEDIDAS = ['diametro_mm', 'espesor_mm', 'ancho_mm'];
+
+    /** Cuanto pesa cada estado al ordenar. Lo que no esta aca pesa 2. */
+    private const PESO_ESTADO = [
+        'Vendida' => 4,
+        'Confirmada' => 3,
+        'Sin cotizar' => 1,
+        'Borrador' => 1,
+    ];
+
+    /** No trae mas de esto por renglon del pedido: no hace falta para ordenar. */
+    private const TOPE_POR_LINEA = 400;
+
+    private ResuelveMaterial $resolver;
+
+    public function __construct(
+        private float $tolerancia = 0.05,
+        private int $limite = 5,
+        ?ResuelveMaterial $resolver = null,
+    ) {
+        $this->resolver = $resolver ?? new ResolverDeMaterial();
+    }
+
+    /**
+     * @param  list<array<string,mixed>>  $lineasPedido  lo que devuelve interpretar
+     * @param  int|null  $excluirConsulta  una cotizacion a dejar afuera (ej. la que se esta editando)
+     * @return array{antecedentes: list<array<string,mixed>>, lineas_sin_material: int, total: int}
+     */
+    public function buscar(array $lineasPedido, ?int $excluirConsulta = null): array
+    {
+        $sinMaterial = 0;
+        $resueltos = [];
+        /** @var array<int,array{consulta: \App\Models\Consulta, cercania: array<int,float>, linea: array<int,ConsultaLinea>}> $porConsulta */
+        $porConsulta = [];
+
+        foreach ($lineasPedido as $i => $pedido) {
+            // El lector no reconocio el material pero quedo el texto ("AISI 420"):
+            // lo resolvemos para buscar igual. Es busqueda, no una cotizacion.
+            if (empty($pedido['material_id']) && ! empty($pedido['pedido_material'])) {
+                $id = $this->resolver->id((string) $pedido['pedido_material']);
+                if ($id !== null) {
+                    $pedido['material_id'] = $id;
+                    $resueltos[$i] = $id;
+                }
+            }
+
+            if (empty($pedido['material_id']) || empty($pedido['forma_id'])) {
+                $sinMaterial++;
+
+                continue;
+            }
+
+            foreach ($this->historicasParecidas($pedido, $excluirConsulta) as $h) {
+                $cid = $h->consulta_id;
+                $porConsulta[$cid]['consulta'] ??= $h->consulta;
+                $cerc = $this->cercania($pedido, $h);
+
+                // Por cada renglon del pedido, la linea mas parecida de esta cotizacion.
+                if (($porConsulta[$cid]['cercania'][$i] ?? -1) < $cerc) {
+                    $porConsulta[$cid]['cercania'][$i] = $cerc;
+                    $porConsulta[$cid]['linea'][$i] = $h;
+                }
+            }
+        }
+
+        $antecedentes = collect($porConsulta)
+            ->map(fn (array $r) => $this->armar($r, count($lineasPedido)))
+            ->sortByDesc('orden')
+            ->take($this->limite)
+            ->values()
+            ->map(function (array $a) {
+                unset($a['orden']);
+
+                return $a;
+            })
+            ->all();
+
+        return [
+            'antecedentes' => $antecedentes,
+            'lineas_sin_material' => $sinMaterial,
+            'total' => count($porConsulta),
+            // Que material entendio el motor donde el lector no lo reconocio:
+            // {indice del renglon => nombre}, para que la pantalla lo muestre.
+            'resueltos' => $this->nombresDe($resueltos),
+        ];
+    }
+
+    /**
+     * Los nombres de los materiales que resolvio el motor.
+     *
+     * @param  array<int,int>  $resueltos  indice del renglon => material_id
+     * @return array<int,?string>
+     */
+    private function nombresDe(array $resueltos): array
+    {
+        if ($resueltos === []) {
+            return [];
+        }
+
+        $nombres = Material::whereIn('id', array_values($resueltos))->pluck('nombre', 'id');
+
+        return collect($resueltos)->map(fn (int $id) => $nombres[$id] ?? null)->all();
+    }
+
+    /** Las lineas historicas que podrian ser la misma pieza que este renglon. */
+    private function historicasParecidas(array $pedido, ?int $excluirConsulta): Collection
+    {
+        $q = ConsultaLinea::query()
+            ->where('material_id', $pedido['material_id'])
+            ->where('forma_id', $pedido['forma_id'])
+            ->where('quitada', false)
+            ->whereNull('alternativa_de_id');
+
+        foreach (self::MEDIDAS as $m) {
+            $v = isset($pedido[$m]) ? (float) $pedido[$m] : 0.0;
+            if ($v > 0) {
+                $q->whereBetween($m, [$v * (1 - $this->tolerancia), $v * (1 + $this->tolerancia)]);
+            }
+        }
+
+        if ($excluirConsulta) {
+            $q->where('consulta_id', '!=', $excluirConsulta);
+        }
+
+        return $q->with([
+            'consulta.empresa', 'consulta.razonSocial', 'consulta.moneda',
+            'material', 'forma', 'unidadVenta',
+        ])->latest('id')->limit(self::TOPE_POR_LINEA)->get();
+    }
+
+    /**
+     * Que tan parecidas son las medidas de seccion: 1 identicas, baja con la
+     * diferencia. Solo mira las medidas que trae el pedido.
+     */
+    public function cercania(array $pedido, ConsultaLinea|array $historica): float
+    {
+        $valor = fn (array|ConsultaLinea $x, string $k) => (float) (is_array($x) ? ($x[$k] ?? 0) : ($x->$k ?? 0));
+
+        $difs = [];
+        foreach (self::MEDIDAS as $m) {
+            $p = (float) ($pedido[$m] ?? 0);
+            if ($p <= 0) {
+                continue;
+            }
+            $h = $valor($historica, $m);
+            $difs[] = 1 - min(1, abs($p - $h) / $p);
+        }
+
+        return $difs === [] ? 0.0 : array_sum($difs) / count($difs);
+    }
+
+    /**
+     * True si la linea historica entra en la tolerancia para TODAS las medidas
+     * de seccion que trae el pedido. La consulta SQL ya filtra con esto; queda
+     * expuesto para poder probarlo sin base.
+     */
+    public function coincide(array $pedido, ConsultaLinea|array $historica, ?float $tolerancia = null): bool
+    {
+        $tol = $tolerancia ?? $this->tolerancia;
+        $valor = fn (array|ConsultaLinea $x, string $k) => (float) (is_array($x) ? ($x[$k] ?? 0) : ($x->$k ?? 0));
+
+        foreach (self::MEDIDAS as $m) {
+            $p = (float) ($pedido[$m] ?? 0);
+            if ($p <= 0) {
+                continue;
+            }
+            $h = $valor($historica, $m);
+            if ($h < $p * (1 - $tol) || $h > $p * (1 + $tol)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * La clave con la que se ordenan los antecedentes, de mejor a peor:
+     * cobertura, luego estado, luego cercania, luego fecha. Texto de ancho fijo
+     * para que el orden alfabetico descendente sea el orden real.
+     */
+    public static function claveDeOrden(int $cubiertas, ?string $estado, float $cercania, ?int $epoch): string
+    {
+        $peso = self::PESO_ESTADO[$estado] ?? 2;
+
+        return sprintf('%02d|%d|%06.4f|%011d', $cubiertas, $peso, max(0, min(1, $cercania)), $epoch ?? 0);
+    }
+
+    /** Arma la fila de un antecedente para la pantalla. */
+    private function armar(array $r, int $totalLineas): array
+    {
+        $consulta = $r['consulta'];
+        $cubiertas = count($r['cercania']);
+        $cercProm = array_sum($r['cercania']) / max(1, $cubiertas);
+
+        $lineas = collect($r['linea'])->map(fn (ConsultaLinea $l, int $i) => [
+            'indice_pedido' => $i,
+            'material' => $l->material?->nombre,
+            'forma' => $l->forma?->nombre,
+            'medidas' => $this->medidasTexto($l),
+            'cantidad' => $l->cantidad !== null ? (float) $l->cantidad : null,
+            'unidad' => $l->unidadVenta?->codigo,
+            'precio_unitario' => $l->precio_unitario !== null ? (float) $l->precio_unitario : null,
+            'precio_por_kilo' => $l->precio_por_kilo !== null ? (float) $l->precio_por_kilo : null,
+        ])->values()->all();
+
+        return [
+            'consulta_id' => $consulta?->id,
+            'numero' => $consulta?->numero,
+            'empresa' => $consulta?->empresa?->nombre,
+            'razon_social' => $consulta?->razonSocial?->nombre,
+            'fecha' => optional($consulta?->fecha)->format('Y-m-d'),
+            'estado' => $consulta?->estado,
+            'moneda' => $consulta?->moneda?->simbolo(),
+            'cubre' => ['cubiertas' => $cubiertas, 'de' => $totalLineas],
+            'cercania' => round($cercProm, 3),
+            'lineas' => $lineas,
+            'orden' => self::claveDeOrden($cubiertas, $consulta?->estado, $cercProm, optional($consulta?->fecha)->timestamp),
+        ];
+    }
+
+    /** "Ø0,5 × 1000" a partir de las medidas cargadas. */
+    private function medidasTexto(ConsultaLinea $l): string
+    {
+        $num = fn ($v) => rtrim(rtrim(number_format((float) $v, 2, ',', '.'), '0'), ',');
+        $partes = [];
+        if ($l->diametro_mm > 0) {
+            $partes[] = 'Ø'.$num($l->diametro_mm);
+        }
+        if ($l->espesor_mm > 0) {
+            $partes[] = 'e'.$num($l->espesor_mm);
+        }
+        if ($l->ancho_mm > 0) {
+            $partes[] = 'a'.$num($l->ancho_mm);
+        }
+        if ($l->largo_mm > 0) {
+            $partes[] = $num($l->largo_mm);
+        }
+
+        return implode(' × ', $partes);
+    }
+}
