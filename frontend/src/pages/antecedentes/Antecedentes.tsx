@@ -1,0 +1,329 @@
+import { useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Sparkles, Search, ArrowRight, ImageUp } from 'lucide-react'
+import {
+  Aviso,
+  Boton,
+  Card,
+  Chip,
+  Cargando,
+  PageHeader,
+  SinResultados,
+  cx,
+} from '../../components/ui'
+import { interpretarTexto, imagenPegada, useCatalogos } from '../../lib/indice'
+import {
+  buscarAntecedentes,
+  type Antecedente,
+  type LineaParaBuscar,
+  type RespuestaDeAntecedentes,
+} from '../../lib/antecedentes'
+import type { LineaInterpretada } from '../../types/indice'
+
+/* ---------------------------------------------------------------------------
+   Antecedentes: "¿esto ya lo cotizamos?".
+
+   Se pega lo que pidió el cliente; el sistema lo lee (reusa la misma lectura
+   de la precarga de una cotización) y, antes de armar nada, muestra las
+   cotizaciones más parecidas del historial —de cualquier cliente— con su
+   precio y su estado. De ahí se elige una "como base": se clona y se cambian
+   los datos. La lectura y la clonación son las de siempre; lo nuevo es el
+   parecido.
+--------------------------------------------------------------------------- */
+
+const EJEMPLO = `Buenos días, necesito cotizar:
+- 50 kg de alambre de platino Ø 0,5 mm
+- 10 barras de titanio hexagonal 20 mm x 1000
+
+Saludos`
+
+/** El color del estado de una cotización. */
+function tonoDeEstado(estado: string | null): 'verde' | 'brand' | 'ambar' | 'rojo' | 'neutro' {
+  if (estado === 'Vendida') return 'verde'
+  if (estado === 'Confirmada') return 'brand'
+  if (estado?.startsWith('Vencida')) return 'ambar'
+  if (estado === 'Declinada' || estado?.startsWith('Cerrada')) return 'rojo'
+  return 'neutro'
+}
+
+const TOLERANCIAS: { valor: number; etiqueta: string }[] = [
+  { valor: 0.02, etiqueta: 'Exacta' },
+  { valor: 0.05, etiqueta: 'Normal' },
+  { valor: 0.1, etiqueta: 'Amplia' },
+]
+
+function paraBuscar(l: LineaInterpretada): LineaParaBuscar {
+  return {
+    material_id: l.material_id,
+    // El material tal cual lo escribió el cliente: si el lector no lo reconoció,
+    // el motor lo resuelve contra el catálogo (ej. "AISI 420" → Acero AISI 420).
+    pedido_material: l.pedido_material,
+    forma_id: l.forma_id,
+    diametro_mm: l.diametro_mm,
+    espesor_mm: l.espesor_mm,
+    ancho_mm: l.ancho_mm,
+    largo_mm: l.largo_mm,
+  }
+}
+
+export default function Antecedentes() {
+  const navegar = useNavigate()
+  const catalogos = useCatalogos()
+  const iaActiva = catalogos?.ia_activa ?? false
+  const [texto, setTexto] = useState('')
+  const [leyendo, setLeyendo] = useState(false)
+  const [lineas, setLineas] = useState<LineaInterpretada[] | null>(null)
+  const [resp, setResp] = useState<RespuestaDeAntecedentes | null>(null)
+  const [tol, setTol] = useState(0.05)
+  const [error, setError] = useState<string | null>(null)
+
+  async function buscarCon(ls: LineaInterpretada[], tolerancia: number) {
+    setTol(tolerancia)
+    const r = await buscarAntecedentes(ls.map(paraBuscar), { tolerancia })
+    setResp(r)
+  }
+
+  /** Lee el pedido (texto pegado o captura) y busca los antecedentes. */
+  async function leerYbuscar(entrada: string | File) {
+    const esImagen = entrada instanceof File
+    if (!esImagen && entrada.trim().length < 5) return
+    setError(null)
+    setLeyendo(true)
+    setResp(null)
+    try {
+      const leido = await interpretarTexto(entrada)
+      // De una captura: dejamos a la vista lo que la IA transcribió, para revisarlo.
+      if (esImagen && leido.texto) setTexto(leido.texto)
+      setLineas(leido.lineas)
+      if (!leido.lineas.length) {
+        setError(
+          [leido.mensaje, leido.aviso].filter(Boolean).join(' ') ||
+            'No reconocimos ningún renglón. Revisá que diga el material y la medida.',
+        )
+        return
+      }
+      await buscarCon(leido.lineas, 0.05)
+    } catch (e) {
+      const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message
+      setError(msg ?? 'No se pudo leer el pedido. Probá de nuevo en un momento.')
+    } finally {
+      setLeyendo(false)
+    }
+  }
+
+  function analizar(e: FormEvent) {
+    e.preventDefault()
+    void leerYbuscar(texto)
+  }
+
+  async function cambiarTolerancia(tolerancia: number) {
+    if (!lineas || tolerancia === tol) return
+    setLeyendo(true)
+    try {
+      await buscarCon(lineas, tolerancia)
+    } catch {
+      setError('No se pudo rehacer la búsqueda.')
+    } finally {
+      setLeyendo(false)
+    }
+  }
+
+  function nuevo() {
+    setTexto('')
+    setLineas(null)
+    setResp(null)
+    setError(null)
+  }
+
+  // Reconocido = el lector lo resolvió, o el motor lo resolvió del texto (resueltos).
+  const reconocidas = lineas?.filter((l, i) => (l.material_id || resp?.resueltos?.[i]) && l.forma_id).length ?? 0
+
+  return (
+    <div className="mx-auto flex max-w-5xl flex-col gap-5">
+      <PageHeader
+        titulo="Antecedentes"
+        chips={<Chip tono="brand"><Sparkles className="mr-1 h-3 w-3" /> IA</Chip>}
+        bajada="Pegá lo que pidió el cliente. El sistema lo lee y te muestra si ya cotizaste algo parecido —a cualquier cliente— para usarlo como base."
+      />
+
+      <Card className="p-4">
+        <form onSubmit={analizar} className="flex flex-col gap-3">
+          <textarea
+            value={texto}
+            onChange={(e) => {
+              setTexto(e.target.value)
+              if (lineas) {
+                setLineas(null)
+                setResp(null)
+              }
+            }}
+            onPaste={(e) => {
+              // Si se pega una captura (sin texto), se lee la imagen.
+              const img = imagenPegada(e)
+              if (img) {
+                e.preventDefault()
+                void leerYbuscar(img)
+              }
+            }}
+            rows={6}
+            placeholder={EJEMPLO}
+            className="w-full resize-y rounded-lg border border-line-strong bg-white px-3.5 py-3 text-[13px] leading-relaxed text-ink placeholder:text-faint focus:border-brand focus:outline-none"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              {iaActiva && (
+                <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-[12px] font-semibold text-brand-600 hover:text-brand-700">
+                  <ImageUp className="h-4 w-4" />
+                  Subir una captura
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const img = e.target.files?.[0]
+                      e.target.value = ''
+                      if (img) void leerYbuscar(img)
+                    }}
+                  />
+                </label>
+              )}
+              <span className="text-[11.5px] text-faint">
+                Un mail, un WhatsApp, una captura (Ctrl+V) o una lista de medidas. Nada se guarda.
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {resp && (
+                <Boton type="button" variante="texto" onClick={nuevo}>
+                  Limpiar
+                </Boton>
+              )}
+              <Boton type="submit" variante="primario" disabled={leyendo || texto.trim().length < 5}>
+                <Search className="h-4 w-4" /> Buscar antecedentes
+              </Boton>
+            </div>
+          </div>
+        </form>
+      </Card>
+
+      {error && <Aviso tono="ambar">{error}</Aviso>}
+
+      {leyendo && <Cargando texto="Leyendo el pedido y buscando parecidos…" />}
+
+      {!leyendo && lineas && lineas.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-[12px] font-semibold text-muted">
+            Entendí {lineas.length} {lineas.length === 1 ? 'renglón' : 'renglones'}
+            {reconocidas < lineas.length && ` (${reconocidas} con material reconocido)`}:
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {lineas.map((l, i) => {
+              const material = l.material ?? resp?.resueltos?.[i] ?? null
+              const reconocido = Boolean((l.material_id || resp?.resueltos?.[i]) && l.forma_id)
+              return (
+                <Chip key={i} tono={reconocido ? 'neutro' : 'ambar'}>
+                  {[material, l.forma, l.dimensiones].filter(Boolean).join(' · ') || l.descripcion || '—'}
+                </Chip>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {!leyendo && resp && (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[12.5px] text-muted">{resp.mensaje}</p>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-faint">Tolerancia de medidas:</span>
+              {TOLERANCIAS.map((t) => (
+                <button
+                  key={t.valor}
+                  type="button"
+                  onClick={() => cambiarTolerancia(t.valor)}
+                  className={cx(
+                    'rounded-full px-2.5 py-[3px] text-[10.5px] font-semibold transition-colors',
+                    t.valor === tol
+                      ? 'bg-brand text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200',
+                  )}
+                >
+                  {t.etiqueta} ±{Math.round(t.valor * 100)}%
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {resp.lineas_sin_material > 0 && (
+            <Aviso tono="ambar">
+              {resp.lineas_sin_material}{' '}
+              {resp.lineas_sin_material === 1 ? 'renglón no tiene' : 'renglones no tienen'} material
+              reconocido, así que no se buscan antecedentes para {resp.lineas_sin_material === 1 ? 'ese' : 'esos'}.
+            </Aviso>
+          )}
+
+          {resp.antecedentes.length === 0 ? (
+            <SinResultados
+              titulo="No encontramos nada parecido"
+              detalle="No hay cotizaciones con el mismo material, forma y medida en el historial. Probá con una tolerancia más amplia o armala desde cero."
+            />
+          ) : (
+            resp.antecedentes.map((a) => (
+              <FilaAntecedente key={a.consulta_id} a={a} onUsar={() => navegar(`/consultas/${a.consulta_id}/copiar`)} />
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function FilaAntecedente({ a, onUsar }: { a: Antecedente; onUsar: () => void }) {
+  return (
+    <Card className="p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[14px] font-bold text-ink">{a.empresa ?? 'Sin empresa'}</span>
+            <Chip tono={tonoDeEstado(a.estado)}>{a.estado ?? '—'}</Chip>
+            {a.cubre.de > 1 && (
+              <Chip tono="neutro">
+                cubre {a.cubre.cubiertas} de {a.cubre.de}
+              </Chip>
+            )}
+          </div>
+          <p className="mt-0.5 text-[11.5px] text-faint">
+            {a.numero ? `Cotización ${a.numero}` : `Cotización #${a.consulta_id}`}
+            {a.fecha && ` · ${a.fecha}`}
+            {a.razon_social && a.razon_social !== a.empresa && ` · ${a.razon_social}`}
+          </p>
+        </div>
+        <Boton variante="primario" onClick={onUsar}>
+          Usar como base <ArrowRight className="h-4 w-4" />
+        </Boton>
+      </div>
+
+      <div className="mt-3 flex flex-col gap-1.5 border-t border-line pt-3">
+        {a.lineas.map((l, i) => (
+          <div key={i} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12.5px]">
+            <span className="font-semibold text-ink">{[l.material, l.forma].filter(Boolean).join(' ')}</span>
+            {l.medidas && <span className="text-muted">{l.medidas} mm</span>}
+            {l.cantidad != null && (
+              <span className="text-faint">
+                · {l.cantidad} {l.unidad ?? ''}
+              </span>
+            )}
+            <span className="ml-auto font-semibold text-ink">{precio(l.precio_por_kilo, l.precio_unitario, a.moneda)}</span>
+          </div>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
+/** El precio comparable: por kilo si lo hay, si no por unidad. */
+function precio(porKilo: number | null, unitario: number | null, moneda: string | null): string {
+  const m = moneda ? `${moneda} ` : ''
+  if (porKilo) return `${m}${porKilo.toLocaleString('es-AR')}/kg`
+  if (unitario) return `${m}${unitario.toLocaleString('es-AR')}/u`
+  return 'sin precio'
+}

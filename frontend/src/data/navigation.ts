@@ -8,6 +8,7 @@ import {
   Mail,
   Upload,
   Search,
+  History,
   BarChart3,
   SlidersHorizontal,
 } from 'lucide-react'
@@ -21,6 +22,8 @@ export const NAVIGATION: NavNode[] = [
   { key: 'dashboard', label: 'Dashboard', icon: LayoutGrid, to: '/dashboard' },
   // Reemplaza a los cuatro buscadores de Empresas: Cons./Modif. Registros, Busq. Registros p/Cond., Consultas por fecha y Busq. Consultas p/Cond.
   { key: 'buscador', label: 'Buscador', icon: Search, to: '/buscador', badge: 'IA' },
+  // Antecedentes: se pega el pedido del cliente y muestra si ya se cotizo algo parecido.
+  { key: 'antecedentes', label: 'Antecedentes', icon: History, to: '/antecedentes', badge: 'IA' },
   {
     key: 'empresas',
     label: 'Empresas',

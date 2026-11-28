@@ -30,6 +30,7 @@ import Seguimiento from './pages/indice/Seguimiento'
 import Reportes from './pages/reportes/Reportes'
 import EnvioDeCotizaciones from './pages/indice/EnvioDeCotizaciones'
 import Buscador from './pages/buscador/Buscador'
+import Antecedentes from './pages/antecedentes/Antecedentes'
 import RedirigirAlBuscador, {
   DESDE_BUSCADOR_IA,
   DESDE_BUSCAR_MATERIAL,
@@ -42,6 +43,7 @@ import RedirigirAlBuscador, {
 
 /** Las que ya están hechas: el resto sigue mostrando el placeholder. */
 const HECHAS = [
+  '/antecedentes',
   '/buscador',
   '/compras/facturas',
   '/cotizaciones/buscar',
@@ -75,6 +77,7 @@ export default function App() {
 
               {/* Buscador */}
               <Route path="/buscador" element={<Buscador />} />
+              <Route path="/antecedentes" element={<Antecedentes />} />
               <Route path="/ia" element={<RedirigirAlBuscador traducir={DESDE_BUSCADOR_IA} />} />
               <Route path="/cotizaciones/buscar" element={<RedirigirAlBuscador traducir={DESDE_BUSCAR_MATERIAL} />} />
 

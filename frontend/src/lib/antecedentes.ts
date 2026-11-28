@@ -1,0 +1,65 @@
+import api from './api'
+import type { LineaInterpretada } from '../types/indice'
+
+/* ---------------------------------------------------------------------------
+   Antecedentes: "¿esto ya lo cotizamos?".
+
+   El texto del cliente lo lee interpretarTexto (lib/indice), que ya existe.
+   Acá va sólo la segunda parte: con las líneas ya leídas, el servidor devuelve
+   las cotizaciones más parecidas del historial, de cualquier cliente, para
+   usar una como base.
+--------------------------------------------------------------------------- */
+
+export type LineaDeAntecedente = {
+  indice_pedido: number
+  material: string | null
+  forma: string | null
+  medidas: string
+  cantidad: number | null
+  unidad: string | null
+  precio_unitario: number | null
+  precio_por_kilo: number | null
+}
+
+export type Antecedente = {
+  consulta_id: number
+  numero: string | null
+  empresa: string | null
+  razon_social: string | null
+  fecha: string | null
+  estado: string | null
+  moneda: string | null
+  cubre: { cubiertas: number; de: number }
+  cercania: number
+  lineas: LineaDeAntecedente[]
+}
+
+export type RespuestaDeAntecedentes = {
+  antecedentes: Antecedente[]
+  /** Renglones del pedido que no tienen material reconocido: no se pueden buscar. */
+  lineas_sin_material: number
+  /** Cuántas cotizaciones parecidas hay en total (se muestran las mejores). */
+  total: number
+  /** Material que el motor resolvió donde el lector no lo reconoció: {índice: nombre}. */
+  resueltos: Record<number, string | null>
+  mensaje: string
+}
+
+/** Lo que el motor necesita de cada renglón para buscar parecidos. */
+export type LineaParaBuscar = Pick<
+  LineaInterpretada,
+  'material_id' | 'pedido_material' | 'forma_id' | 'diametro_mm' | 'espesor_mm' | 'ancho_mm' | 'largo_mm'
+>
+
+export async function buscarAntecedentes(
+  lineas: LineaParaBuscar[],
+  opciones?: { tolerancia?: number; excluirConsulta?: number },
+) {
+  const { data } = await api.post<RespuestaDeAntecedentes>('/antecedentes/buscar', {
+    lineas,
+    tolerancia: opciones?.tolerancia,
+    excluir_consulta: opciones?.excluirConsulta,
+  })
+
+  return data
+}

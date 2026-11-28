@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AlternativaController;
+use App\Http\Controllers\AntecedenteController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BuscadorController;
 use App\Http\Controllers\CordesController;
@@ -162,6 +163,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/migracion/comparacion', [\App\Http\Controllers\MigracionController::class, 'comparacion']);
 
     Route::post('/consultas/interpretar', [ConsultaEscrituraController::class, 'interpretar']);
+
+    // Antecedentes: el pedido ya leido vuelve con las cotizaciones mas parecidas.
+    Route::post('/antecedentes/buscar', [AntecedenteController::class, 'buscar']);
 
     /* --------------------------------------------------- seguimiento */
     // La campanita: lo que necesita atencion ahora.
