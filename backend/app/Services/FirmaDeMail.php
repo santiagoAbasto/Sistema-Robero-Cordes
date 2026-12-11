@@ -75,8 +75,11 @@ class FirmaDeMail
 
         $mail = $this->mail($texto);
 
-        $empresa = $this->empresa($texto, $renglones, $mail);
-        $cargo = $this->cargo($renglones);
+        $soc = $this->renglonSocietario($renglones);
+        $empresa = $this->empresa($texto, $renglones, $mail, $soc);
+        // El cargo normal es el renglon bajo el nombre; si falta, el area que
+        // antecede a la empresa en su renglon ("Finanzas - Metales Ejemplo S.R.L.").
+        $cargo = $this->cargo($renglones) ?? ($soc['antes'] ?? null);
 
         $datos = [
             'empresa' => $empresa,
@@ -259,7 +262,7 @@ class FirmaDeMail
      * es donde suele estar escrito entero. Si no, del dominio del mail, que
      * nunca miente aunque venga abreviado.
      */
-    private function empresa(string $texto, array $renglones, ?string $mail): ?string
+    private function empresa(string $texto, array $renglones, ?string $mail, ?array $soc): ?string
     {
         foreach ($renglones as $r) {
             if (! preg_match('/^\s*(from|de)\s*:\s*(.+)$/i', $r, $m)) {
@@ -278,13 +281,12 @@ class FirmaDeMail
         /*
           El renglon que termina en su forma societaria: "Sulfoquimica S.A.".
           Es el nombre entero y legal; el dominio del mail es una abreviatura.
+          Si trae un area o cargo adelante ("Finanzas - Metales Ejemplo S.R.L.",
+          "Gerente Comercial, Ejemplo SRL"), solo el nombre de la empresa; lo de
+          adelante queda como cargo (ver renglonSocietario y leer()).
         */
-        foreach ($renglones as $r) {
-            if (! str_contains($r, '@') && mb_strlen($r) <= 60
-                && preg_match('/\s(S\.?\s?A\.?(\s?I\.?\s?C\.?)?|S\.?\s?R\.?\s?L\.?|S\.?\s?A\.?\s?S\.?|LTDA\.?|INC\.?)$/iu', $r)) {
-                // "Gerente Comercial, JMH SRL": lo de antes de la coma es el cargo.
-                return preg_replace('/^.*[,|]\s*(?=\S+\s)/u', '', $r);
-            }
+        if ($soc !== null) {
+            return $soc['empresa'];
         }
 
         if ($mail === null) {
@@ -300,6 +302,34 @@ class FirmaDeMail
         return $primera !== '' && ! in_array($primera, $genericos, true)
             ? mb_convert_case($primera, MB_CASE_TITLE, 'UTF-8')
             : null;
+    }
+
+    /**
+     * El renglon con forma societaria, partido en el area o cargo que lo
+     * antecede y el nombre de la empresa: "Finanzas - Metales Ejemplo S.R.L."
+     * da "Finanzas" + "Metales Ejemplo S.R.L."; "Gerente Comercial, Ejemplo
+     * SRL" da "Gerente Comercial" + "Ejemplo SRL". Separa por coma, barra o guion con
+     * espacios, igual que la linea "From:".
+     *
+     * @param  array<int, string>  $renglones
+     * @return array{antes: ?string, empresa: string}|null
+     */
+    private function renglonSocietario(array $renglones): ?array
+    {
+        foreach ($renglones as $r) {
+            if (str_contains($r, '@') || mb_strlen($r) > 60
+                || ! preg_match('/\s(S\.?\s?A\.?(\s?I\.?\s?C\.?)?|S\.?\s?R\.?\s?L\.?|S\.?\s?A\.?\s?S\.?|LTDA\.?|INC\.?)$/iu', $r)) {
+                continue;
+            }
+
+            $partes = preg_split('/\s*[,|]\s*|\s+[-–]\s+/u', trim($r)) ?: [$r];
+            $empresa = trim((string) array_pop($partes));
+            $antes = trim(implode(' ', $partes));
+
+            return ['antes' => $antes === '' ? null : $antes, 'empresa' => $empresa];
+        }
+
+        return null;
     }
 
     /**

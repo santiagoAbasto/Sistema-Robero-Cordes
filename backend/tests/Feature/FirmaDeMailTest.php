@@ -85,6 +85,36 @@ class FirmaDeMailTest extends TestCase
     }
 
     /**
+     * "Finanzas - Metales Ejemplo S.R.L.": la empresa es solo "Metales Ejemplo
+     * S.R.L." y el area que la antecede queda como cargo. El nombre con "Ing."
+     * lo saca la IA (rompe el patron de las reglas); aca se prueban reglas.
+     */
+    public function test_separa_el_area_del_nombre_de_la_empresa(): void
+    {
+        $d = $this->leer("Ing. Juan Perez\nFinanzas - Metales Ejemplo S.R.L.\nTel: +54 11 4000-0000");
+
+        $this->assertSame('Metales Ejemplo S.R.L.', $d['empresa']);
+        $this->assertSame('Finanzas', $d['cargo']);
+    }
+
+    /**
+     * "Gerente Comercial, Ejemplo SRL": nombre arriba, cargo y empresa en el
+     * mismo renglon separados por coma.
+     */
+    public function test_separa_el_cargo_del_nombre_de_la_empresa(): void
+    {
+        $d = $this->leer(
+            "Pedro Gomez\nGerente Comercial, Ejemplo SRL\n"
+            ."Tel.: +54 11 4000-0001\nEmail: contacto@ejemplo.test"
+        );
+
+        $this->assertSame('Pedro Gomez', $d['contacto']);
+        $this->assertSame('Gerente Comercial', $d['cargo']);
+        $this->assertSame('Ejemplo SRL', $d['empresa']);
+        $this->assertSame('contacto@ejemplo.test', $d['mail']);
+    }
+
+    /**
      * Localidad, provincia y país salen del catálogo, no del texto.
      *
      * Dar de alta una localidad desde el pie de un mail llenaría la tabla de
