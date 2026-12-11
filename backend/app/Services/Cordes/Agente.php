@@ -214,7 +214,7 @@ final class Agente
 
         foreach ($modelos as $modelo) {
             $cuerpo = ['model' => $modelo, 'temperature' => 0.1, 'max_tokens' => 1600, 'messages' => $mensajes]
-                + ($herramientas !== [] ? ['tools' => $herramientas, 'tool_choice' => 'auto'] : ['response_format' => ['type' => 'json_object']]);
+                + ($herramientas !== [] ? ['tools' => $herramientas, 'tool_choice' => 'auto'] : []);
 
             $r = Http::withToken((string) config('services.openai.key'))
                 ->timeout(min(35, (int) config('services.openai.timeout', 30)))

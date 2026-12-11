@@ -204,7 +204,6 @@ class InterpreteIA
                 ->post(rtrim(config('services.openai.url'), '/').'/chat/completions', [
                     'model' => config('services.openai.model'),
                     'temperature' => 0,
-                    'response_format' => ['type' => 'json_object'],
                     'messages' => [
                         ['role' => 'system', 'content' => 'Te paso el pie de un mail o la ficha de contacto de un cliente. '
                             .'Devolve un JSON con estas claves: '.implode(', ', $campos).'. '
@@ -223,7 +222,7 @@ class InterpreteIA
                 return [];
             }
 
-            $datos = json_decode((string) data_get($respuesta->json(), 'choices.0.message.content'), true);
+            $datos = \App\Services\JsonDeLaIA::decodificar(data_get($respuesta->json(), 'choices.0.message.content'));
         } catch (\Throwable $e) {
             Log::warning('No se pudo completar la firma con la IA: '.$e->getMessage());
 
@@ -289,7 +288,6 @@ class InterpreteIA
             ->post(rtrim(config('services.openai.url'), '/').'/chat/completions', [
                 'model' => config('services.openai.model'),
                 'temperature' => 0,
-                'response_format' => ['type' => 'json_object'],
                 'messages' => [
                     ['role' => 'system', 'content' => $this->instrucciones($materiales, $formas, $unidades)],
                     ['role' => 'user', 'content' => $texto],
@@ -302,8 +300,7 @@ class InterpreteIA
             throw new \RuntimeException($this->motivo($respuesta->status()));
         }
 
-        $contenido = data_get($respuesta->json(), 'choices.0.message.content');
-        $datos = json_decode((string) $contenido, true);
+        $datos = \App\Services\JsonDeLaIA::decodificar(data_get($respuesta->json(), 'choices.0.message.content'));
 
         if (! is_array($datos) || ! isset($datos['lineas'])) {
             return null;
