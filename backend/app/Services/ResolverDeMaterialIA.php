@@ -71,7 +71,6 @@ class ResolverDeMaterialIA implements ResuelveMaterial
                 ->timeout(config('services.openai.timeout', 30))
                 ->post(rtrim((string) config('services.openai.url'), '/').'/chat/completions', [
                     'model' => config('services.openai.model'),
-                    'temperature' => 0,
                     'messages' => [
                         ['role' => 'system', 'content' =>
                             'Sos experto en materiales metalicos. Te paso como un cliente nombro un material en un pedido de '

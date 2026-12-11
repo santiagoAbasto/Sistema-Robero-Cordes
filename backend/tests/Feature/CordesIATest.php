@@ -465,7 +465,7 @@ class CordesIATest extends TestCase
             && str_contains($req['messages'][0]['content'], 'Hoy es miércoles 2026-11-04')
             && $req['messages'][1]['content'] === 'qué firmas del litoral santafesino pidieron precio de titanio durante el ejercicio anterior'
             && ! isset($req['response_format'])
-            && $req['temperature'] === 0);
+            && ! isset($req['temperature']));
     }
 
     public function test_lo_que_inventa_la_ia_no_llega_al_buscador(): void

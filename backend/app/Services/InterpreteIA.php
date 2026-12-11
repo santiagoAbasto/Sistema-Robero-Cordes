@@ -159,7 +159,6 @@ class InterpreteIA
     {
         return [
             'model' => $modelo,
-            'temperature' => 0,
             'messages' => [
                 // "Un dato por renglon" es para las firmas. Una tabla copiada asi
                 // sale de a una celda por renglon y se pierde que fila es cada
@@ -203,7 +202,6 @@ class InterpreteIA
                 ->timeout(config('services.openai.timeout', 30))
                 ->post(rtrim(config('services.openai.url'), '/').'/chat/completions', [
                     'model' => config('services.openai.model'),
-                    'temperature' => 0,
                     'messages' => [
                         ['role' => 'system', 'content' => 'Te paso el pie de un mail o la ficha de contacto de un cliente. '
                             .'Devolve un JSON con estas claves: '.implode(', ', $campos).'. '
@@ -287,7 +285,6 @@ class InterpreteIA
             ->timeout(config('services.openai.timeout', 30))
             ->post(rtrim(config('services.openai.url'), '/').'/chat/completions', [
                 'model' => config('services.openai.model'),
-                'temperature' => 0,
                 'messages' => [
                     ['role' => 'system', 'content' => $this->instrucciones($materiales, $formas, $unidades)],
                     ['role' => 'user', 'content' => $texto],

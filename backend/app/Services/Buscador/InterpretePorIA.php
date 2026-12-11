@@ -37,7 +37,6 @@ final class InterpretePorIA
             ->timeout(min(25, (int) config('services.openai.timeout', 30)))
             ->post(rtrim(config('services.openai.url'), '/').'/chat/completions', [
                 'model' => config('services.openai.model'),
-                'temperature' => 0,
                 'messages' => [
                     ['role' => 'system', 'content' => $this->instrucciones()],
                     ['role' => 'user', 'content' => $texto],
