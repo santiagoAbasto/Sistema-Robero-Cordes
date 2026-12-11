@@ -72,7 +72,6 @@ class ResolverDeMaterialIA implements ResuelveMaterial
                 ->post(rtrim((string) config('services.openai.url'), '/').'/chat/completions', [
                     'model' => config('services.openai.model'),
                     'temperature' => 0,
-                    'response_format' => ['type' => 'json_object'],
                     'messages' => [
                         ['role' => 'system', 'content' =>
                             'Sos experto en materiales metalicos. Te paso como un cliente nombro un material en un pedido de '
@@ -93,8 +92,8 @@ class ResolverDeMaterialIA implements ResuelveMaterial
                 return [];
             }
 
-            $datos = json_decode((string) data_get($r->json(), 'choices.0.message.content'), true);
-            $nombres = is_array($datos['nombres'] ?? null) ? $datos['nombres'] : [];
+            $datos = \App\Services\JsonDeLaIA::decodificar(data_get($r->json(), 'choices.0.message.content'));
+            $nombres = (is_array($datos) && is_array($datos['nombres'] ?? null)) ? $datos['nombres'] : [];
 
             return array_values(array_filter(array_map(
                 fn ($n) => is_string($n) ? trim($n) : '',

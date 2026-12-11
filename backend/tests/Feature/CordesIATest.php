@@ -464,7 +464,7 @@ class CordesIATest extends TestCase
         Http::assertSent(fn ($req) => $req->hasHeader('Authorization', 'Bearer clave-de-prueba')
             && str_contains($req['messages'][0]['content'], 'Hoy es miércoles 2026-11-04')
             && $req['messages'][1]['content'] === 'qué firmas del litoral santafesino pidieron precio de titanio durante el ejercicio anterior'
-            && $req['response_format'] === ['type' => 'json_object']
+            && ! isset($req['response_format'])
             && $req['temperature'] === 0);
     }
 
