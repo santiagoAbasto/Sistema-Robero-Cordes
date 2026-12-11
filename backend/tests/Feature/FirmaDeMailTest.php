@@ -70,18 +70,18 @@ class FirmaDeMailTest extends TestCase
     public function test_trae_los_dos_telefonos_normalizados(): void
     {
         $d = $this->leer(
-            "Ing. Alejandro Koblecovsky\nFinanzas - Aceros Corona S.R.L.\n"
-            ."Tel / Fax:: +54 11 46997003 int 109\nCelular: 115009-3040"
+            "Ing. Juan Perez\nVentas - Metales Ejemplo S.R.L.\n"
+            ."Tel / Fax:: +54 11 40000000 int 100\nCelular: 112000-3000"
         );
 
         // El primero queda como el principal.
-        $this->assertSame('+54 11 4699-7003 int 109', $d['telefono']);
+        $this->assertSame('+54 11 4000-0000 int 100', $d['telefono']);
         $this->assertSame('Telefono', $d['tipo_telefono']);
 
         $tels = collect($d['telefonos']);
         $this->assertCount(2, $tels);
-        $this->assertTrue($tels->contains(fn ($t) => $t['valor'] === '+54 11 4699-7003 int 109' && $t['tipo'] === 'Telefono'));
-        $this->assertTrue($tels->contains(fn ($t) => $t['valor'] === '+54 9 11 5009-3040' && $t['tipo'] === 'Celular'));
+        $this->assertTrue($tels->contains(fn ($t) => $t['valor'] === '+54 11 4000-0000 int 100' && $t['tipo'] === 'Telefono'));
+        $this->assertTrue($tels->contains(fn ($t) => $t['valor'] === '+54 9 11 2000-3000' && $t['tipo'] === 'Celular'));
     }
 
     /**
