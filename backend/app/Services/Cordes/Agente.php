@@ -213,7 +213,7 @@ final class Agente
         $ultimo = null;
 
         foreach ($modelos as $modelo) {
-            $cuerpo = ['model' => $modelo, 'temperature' => 0.1, 'max_tokens' => 1600, 'messages' => $mensajes]
+            $cuerpo = ['model' => $modelo, 'max_tokens' => 1600, 'messages' => $mensajes]
                 + ($herramientas !== [] ? ['tools' => $herramientas, 'tool_choice' => 'auto'] : []);
 
             $r = Http::withToken((string) config('services.openai.key'))
