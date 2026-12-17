@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AliasAprendido;
 use App\Models\ConsultaLinea;
 use App\Models\Forma;
 use App\Models\LecturaDePedido;
@@ -9,8 +10,10 @@ use App\Models\Material;
 use App\Models\MaterialAlias;
 use App\Models\Unidad;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 /**
  * La lectura de pedidos aprende de lo que la gente corrige a mano.
@@ -25,6 +28,9 @@ use Illuminate\Support\Facades\Log;
  * - Si el material estaba escrito de una forma que el catálogo no conocía
  *   ("INCO 625" para INCONEL 625), se aprende como alias. La próxima vez la
  *   lectura lo encuentra sola. Queda marcado como aprendido, para revisarlo.
+ * - Lo mismo con la forma ("SOLERA" que es PLANCHUELA) y con la unidad ("3
+ *   LIBRAS" que es LB). Nunca algo que las reglas ya leen: lo aprendido completa
+ *   las reglas, no las pisa. Lo que sale mal se deja de usar desde el informe.
  *
  * Las líneas se emparejan por la descripción: es el renglón tal cual lo
  * escribió el cliente, y casi nunca se toca (se corrigen los campos).
@@ -99,12 +105,14 @@ class AprendizajeDePedidos
                     'final' => collect($mal)->mapWithKeys(fn ($c) => [$c => $final->{$c}])->all(),
                 ];
 
-                if (in_array('material_id', $mal, true) && $final->material_id) {
-                    $alias = $this->aprenderMaterial($propuesta['descripcion'], $final->material_id, $lectura);
-                    if ($alias) {
-                        $resumen['alias'][] = $alias;
-                    }
-                }
+                $corrigio = fn (string $campo) => in_array($campo, $mal, true) && $final->{$campo};
+                array_push($resumen['alias'], ...array_filter([
+                    $corrigio('material_id') ? $this->aprenderMaterial($propuesta['descripcion'], $final->material_id, $lectura) : null,
+                    $corrigio('forma_id') ? $this->aprenderForma($propuesta['descripcion'], $final->forma_id, $lectura) : null,
+                    // Con la cantidad cambiada pasaron de barras a kilos: es una cuenta, no cómo se llama la unidad.
+                    $corrigio('unidad_venta_id') && ! in_array('cantidad', $mal, true)
+                        ? $this->aprenderUnidad($propuesta['descripcion'], $final->unidad_venta_id, $lectura) : null,
+                ]));
             }
 
             // Sin ninguna línea guardada todavía: se espera unos días; después, se da por no guardada.
@@ -168,9 +176,29 @@ class AprendizajeDePedidos
                     'guardado' => $legible($campo, $c['final'][$campo] ?? null),
                 ])->values(),
             ])->values(),
-            'aprendidos' => MaterialAlias::where('aprendido', true)->with('material:id,nombre')->orderByDesc('id')->limit(100)->get()
-                ->map(fn ($a) => ['alias' => $a->alias, 'material' => $a->material?->nombre, 'fecha' => $a->created_at?->format('Y-m-d')]),
+            'aprendidos' => $this->aprendidos(),
         ];
+    }
+
+    /** Lo que aprendió, lo más nuevo primero. Los de forma y unidad traen su id para dejarlos de usar. */
+    private function aprendidos(): Collection
+    {
+        $formas = Forma::pluck('nombre', 'id');
+        $unidades = Unidad::pluck('nombre', 'id');
+
+        return MaterialAlias::where('aprendido', true)->with('material:id,nombre')->get()
+            ->map(fn ($a) => ['id' => null, 'que' => 'Material', 'alias' => $a->alias, 'es' => $a->material?->nombre, 'activo' => true, 'creado' => $a->created_at])
+            ->concat(AliasAprendido::get()->map(fn ($a) => [
+                'id' => $a->id,
+                'que' => $a->campo === 'forma_id' ? 'Forma' : 'Unidad',
+                'alias' => $a->alias,
+                'es' => ($a->campo === 'forma_id' ? $formas : $unidades)[$a->valor_id] ?? null,
+                'activo' => $a->activo,
+                'creado' => $a->created_at,
+            ]))
+            ->sortByDesc('creado')->take(100)
+            ->map(fn ($a) => [...Arr::except($a, 'creado'), 'fecha' => $a['creado']?->format('Y-m-d')])
+            ->values();
     }
 
     /** La línea que se guardó para ese renglón: misma descripción, guardada después de leerlo, por la misma persona. */
@@ -217,32 +245,15 @@ class AprendizajeDePedidos
     private function aprenderMaterial(string $renglon, int $materialId, LecturaDePedido $lectura): ?string
     {
         $material = Material::find($materialId);
-        if (! $material || blank(config('services.openai.key'))) {
+        $alias = $material ? $this->pedazoQueNombra($renglon, 'Te paso un renglon de un pedido de metales y el material correcto. '
+            .'Devolve SOLO un JSON {"texto": ...} con el pedazo del renglon que nombra ese material, copiado '
+            .'letra por letra, sin la forma (barra, chapa, caño...), sin medidas ni cantidades. '
+            .'Si el renglon no nombra el material, {"texto": null}.', "Material correcto: {$material->nombre}") : null;
+        if ($alias === null) {
             return null;
         }
 
-        try {
-            $respuesta = Http::withToken(config('services.openai.key'))
-                ->timeout(config('services.openai.timeout', 30))
-                ->post(rtrim(config('services.openai.url'), '/').'/chat/completions', [
-                    'model' => config('services.openai.model'),
-                    'messages' => [
-                        ['role' => 'system', 'content' => 'Te paso un renglon de un pedido de metales y el material correcto. '
-                            .'Devolve SOLO un JSON {"texto": ...} con el pedazo del renglon que nombra ese material, copiado '
-                            .'letra por letra, sin la forma (barra, chapa, caño...), sin medidas ni cantidades. '
-                            .'Si el renglon no nombra el material, {"texto": null}.'],
-                        ['role' => 'user', 'content' => "Renglon: {$renglon}\nMaterial correcto: {$material->nombre}"],
-                    ],
-                ]);
-            $texto = $respuesta->successful() ? data_get(JsonDeLaIA::decodificar(data_get($respuesta->json(), 'choices.0.message.content')), 'texto') : null;
-        } catch (\Throwable $e) {
-            Log::warning('No se pudo aprender el material: '.$e->getMessage());
-
-            return null;
-        }
-
-        $alias = mb_strtoupper(trim(preg_replace('/\s+/', ' ', (string) $texto)), 'UTF-8');
-        $plano = fn (string $t) => mb_strtolower(trim(preg_replace('/[^\p{L}\d]+/u', ' ', $t)));
+        $plano = fn (string $t) => $this->plano($t);
 
         $valido = mb_strlen($alias) >= 3 && mb_strlen($alias) <= 60
             && preg_match('/\p{L}/u', $alias)
@@ -269,5 +280,104 @@ class AprendizajeDePedidos
         ]);
 
         return "{$alias} → {$material->nombre}";
+    }
+
+    /**
+     * Cómo escribió el cliente la forma ("SOLERA" que es PLANCHUELA). Como con
+     * el material, la IA marca el pedazo del renglón. Se acepta si está escrito
+     * tal cual, si las reglas solas no lo leen como ninguna forma ("BARRA" ya es
+     * BARRA REDONDA: aprenderlo como otra la pisaría), si no es un material ni
+     * una unidad y si no se aprendió antes, aunque se haya dejado de usar.
+     */
+    private function aprenderForma(string $renglon, int $formaId, LecturaDePedido $lectura): ?string
+    {
+        $forma = Forma::find($formaId);
+        $alias = $forma ? $this->pedazoQueNombra($renglon, 'Te paso un renglon de un pedido de metales y la forma correcta del producto. '
+            .'Devolve SOLO un JSON {"texto": ...} con el pedazo del renglon que nombra esa forma (barra, chapa, caño, brida...), '
+            .'copiado letra por letra, sin el material, sin medidas ni cantidades. '
+            .'Si el renglon no nombra la forma, {"texto": null}.', "Forma correcta: {$forma->nombre}") : null;
+        if ($alias === null) {
+            return null;
+        }
+
+        $p = $this->plano($alias);
+        $valido = mb_strlen($alias) >= 3 && mb_strlen($alias) <= 60
+            && preg_match('/\p{L}/u', $alias)
+            && str_contains(' '.$this->plano($renglon).' ', " {$p} ")
+            && $p !== $this->plano($forma->nombre)
+            && ! Unidad::whereRaw('LOWER(codigo) = ?', [$p])->exists()
+            && ! Material::get(['nombre'])->contains(fn ($m) => $this->plano($m->nombre) === $p)
+            && ! MaterialAlias::get(['alias'])->contains(fn ($a) => $this->plano($a->alias) === $p)
+            && app(LectorDeSolicitud::class)->formaDe($alias) === null
+            && ! AliasAprendido::where('campo', 'forma_id')->get(['alias'])->contains(fn ($a) => $this->plano($a->alias) === $p);
+        if (! $valido) {
+            return null;
+        }
+
+        AliasAprendido::create(['campo' => 'forma_id', 'valor_id' => $forma->id, 'alias' => $alias, 'lectura_de_pedido_id' => $lectura->id]);
+
+        return "{$alias} → {$forma->nombre}";
+    }
+
+    /**
+     * Cómo escribió el cliente la unidad ("3 LIBRAS" que es LB). Sin IA: es la
+     * palabra pegada a la cantidad, la misma que mira la lectura. No se aprende
+     * una que las reglas ya leen, ni una forma ("10 BARRAS"), ni una palabra de
+     * material ("4 INCO 625"), ni una ya aprendida aunque se haya dejado de usar.
+     */
+    private function aprenderUnidad(string $renglon, int $unidadId, LecturaDePedido $lectura): ?string
+    {
+        $unidad = Unidad::find($unidadId);
+        $lector = app(LectorDeSolicitud::class);
+        $palabra = $lector->palabraDeLaUnidad($renglon);
+
+        $deMaterial = fn () => Material::pluck('nombre')->concat(MaterialAlias::pluck('alias'))
+            ->flatMap(fn ($n) => preg_split('/[^A-Z0-9]+/', Str::upper(Str::ascii((string) $n)), -1, PREG_SPLIT_NO_EMPTY))
+            ->contains($palabra);
+
+        if (! $unidad || $palabra === null || mb_strlen($palabra) < 2
+            || isset(LectorDeSolicitud::UNIDADES_ESCRITAS[$palabra])
+            || $lector->formaDe($palabra) !== null
+            || $deMaterial()
+            || AliasAprendido::where('campo', 'unidad_venta_id')->where('alias', $palabra)->exists()) {
+            return null;
+        }
+
+        AliasAprendido::create(['campo' => 'unidad_venta_id', 'valor_id' => $unidad->id, 'alias' => $palabra, 'lectura_de_pedido_id' => $lectura->id]);
+
+        return "{$palabra} → {$unidad->codigo}";
+    }
+
+    /** El pedazo del renglón que nombra lo correcto, según la IA. Null sin IA o si no contestó. */
+    private function pedazoQueNombra(string $renglon, string $pedido, string $correcto): ?string
+    {
+        if (blank(config('services.openai.key'))) {
+            return null;
+        }
+
+        try {
+            $respuesta = Http::withToken(config('services.openai.key'))
+                ->timeout(config('services.openai.timeout', 30))
+                ->post(rtrim(config('services.openai.url'), '/').'/chat/completions', [
+                    'model' => config('services.openai.model'),
+                    'messages' => [
+                        ['role' => 'system', 'content' => $pedido],
+                        ['role' => 'user', 'content' => "Renglon: {$renglon}\n{$correcto}"],
+                    ],
+                ]);
+            $texto = $respuesta->successful() ? data_get(JsonDeLaIA::decodificar(data_get($respuesta->json(), 'choices.0.message.content')), 'texto') : null;
+        } catch (\Throwable $e) {
+            Log::warning('No se pudo aprender de la corrección: '.$e->getMessage());
+
+            return null;
+        }
+
+        return mb_strtoupper(trim(preg_replace('/\s+/', ' ', (string) $texto)), 'UTF-8');
+    }
+
+    /** Minúsculas y solo letras y números, para comparar cómo se escribió. */
+    private function plano(string $texto): string
+    {
+        return mb_strtolower(trim(preg_replace('/[^\p{L}\d]+/u', ' ', $texto)));
     }
 }

@@ -174,6 +174,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Cómo viene leyendo los pedidos de los clientes y qué aprendió de lo que se corrigió a mano.
     Route::get('/ia/aprendizaje', fn (\Illuminate\Http\Request $r, \App\Services\AprendizajeDePedidos $a) => $a->informe((int) $r->query('dias', 90)));
+    // Una forma o unidad mal aprendida se deja de usar: no se borra, y no se vuelve a aprender.
+    Route::put('/ia/aprendidos/{alias}', fn (\Illuminate\Http\Request $r, \App\Models\AliasAprendido $alias) => tap($alias)->update($r->validate(['activo' => ['required', 'boolean']])));
 
     /* --------------------------------------------------- seguimiento */
     // La campanita: lo que necesita atencion ahora.

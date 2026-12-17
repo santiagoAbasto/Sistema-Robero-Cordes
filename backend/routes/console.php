@@ -16,7 +16,7 @@ Artisan::command('ia:aprender {--minutos=30 : cuánto esperar a que la persona g
     foreach ($r['alias'] as $alias) {
         $this->line("Aprendí: {$alias}");
     }
-})->purpose('Compara las lecturas de pedidos con lo que se guardó y aprende los nombres de material nuevos');
+})->purpose('Compara las lecturas de pedidos con lo que se guardó y aprende cómo escriben los clientes materiales, formas y unidades');
 
 Schedule::command('ia:aprender')->hourly()->withoutOverlapping();
 

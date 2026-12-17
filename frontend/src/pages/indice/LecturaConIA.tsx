@@ -10,7 +10,8 @@ import api from '../../lib/api'
  *
  * Cada pedido pegado queda anotado con lo que propuso el sistema; cada hora se
  * compara con lo que la persona guardó (lo corregido a mano es lo correcto).
- * De ahí sale en qué se equivoca, y los nombres de material que aprendió.
+ * De ahí sale en qué se equivoca, y cómo escriben los clientes los materiales,
+ * las formas y las unidades, que aprende solo.
  */
 type Informe = {
   dias: number
@@ -26,18 +27,23 @@ type Informe = {
     descripcion: string
     cambios: { campo: string; leido: string; guardado: string }[]
   }[]
-  aprendidos: { alias: string; material: string | null; fecha: string | null }[]
+  // id: solo los de forma y unidad, que se pueden dejar de usar desde acá.
+  aprendidos: { id: number | null; que: string; alias: string; es: string | null; activo: boolean; fecha: string | null }[]
 }
 
 const PERIODOS = [30, 90, 365]
 
 export default function LecturaConIA() {
   const [dias, setDias] = useState(90)
-  const { datos, cargando } = useCarga(
+  const { datos, cargando, recargar } = useCarga(
     async () => (await api.get<Informe>('/ia/aprendizaje', { params: { dias } })).data,
     [dias],
   )
   const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : 0)
+  const usar = async (id: number, activo: boolean) => {
+    await api.put(`/ia/aprendidos/${id}`, { activo })
+    recargar()
+  }
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-5">
@@ -65,9 +71,10 @@ export default function LecturaConIA() {
 
       <Aviso titulo="Cómo aprende">
         Cada vez que se pega el pedido de un cliente, el sistema anota lo que leyó. Cuando la cotización se guarda, lo
-        compara con lo que quedó: si hubo que corregir el material porque el cliente lo escribió distinto (por ejemplo
-        «INCO 625» por INCONEL 625), lo aprende y la próxima vez lo reconoce solo. Lo demás que se corrige (medidas,
-        cantidades, formas) queda acá abajo para ver en qué se equivoca.
+        compara con lo que quedó: si hubo que corregir el material, la forma o la unidad porque el cliente lo escribió
+        distinto (por ejemplo «INCO 625» por INCONEL 625, o «3 LIBRAS» por LB), lo aprende y la próxima vez lo
+        reconoce solo. Las medidas y las cantidades que se corrigen quedan acá abajo para ver en qué se equivoca. Si
+        algo aprendido está mal, tocá «Dejar de usar»: no se borra y no lo vuelve a aprender.
       </Aviso>
 
       {cargando && <Cargando texto="Armando el informe…" />}
@@ -155,17 +162,30 @@ export default function LecturaConIA() {
           </Card>
 
           <Card className="overflow-hidden">
-            <CardHeader titulo="Materiales que aprendió" cuenta={`${datos.aprendidos.length}`} />
+            <CardHeader titulo="Lo que aprendió" cuenta={`${datos.aprendidos.length}`} />
             {datos.aprendidos.length === 0 ? (
               <NotaPie>Todavía no aprendió ningún nombre nuevo.</NotaPie>
             ) : (
               <ul className="divide-y divide-line text-[12.5px]">
                 {datos.aprendidos.map((a) => (
-                  <li key={`${a.alias}-${a.material}`} className="flex flex-wrap items-center gap-2 px-4 py-2">
+                  <li
+                    key={`${a.que}-${a.alias}`}
+                    className={cx('flex flex-wrap items-center gap-2 px-4 py-2', !a.activo && 'opacity-60')}
+                  >
                     <span className="font-semibold text-ink">«{a.alias}»</span>
-                    <span className="text-muted">es</span>
-                    <span className="text-ink">{a.material}</span>
+                    <span className="text-muted">es {a.que === 'Material' ? 'el material' : a.que === 'Forma' ? 'la forma' : 'la unidad'}</span>
+                    <span className="text-ink">{a.es}</span>
+                    {!a.activo && <span className="text-[11px] text-faint">(no se usa)</span>}
                     <span className="ml-auto text-[11px] text-faint">{a.fecha}</span>
+                    {a.id !== null && (
+                      <button
+                        type="button"
+                        onClick={() => usar(a.id as number, !a.activo)}
+                        className="text-[11.5px] font-semibold text-brand-600 hover:underline"
+                      >
+                        {a.activo ? 'Dejar de usar' : 'Volver a usar'}
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
