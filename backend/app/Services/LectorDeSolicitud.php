@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AliasAprendido;
 use App\Models\Forma;
 use App\Models\Material;
 use App\Models\MaterialAlias;
@@ -116,6 +117,23 @@ class LectorDeSolicitud
     /** @var array<string, true> las palabras que nombran materiales */
     private array $vocabulario = [];
 
+    /**
+     * Las palabras de unidad que leen las reglas, pegadas a la cantidad.
+     * "CU" es C/U, pero también el comienzo de "CUPLAS": por eso lo aprendido,
+     * que es la palabra entera, se mira antes.
+     */
+    public const UNIDADES_ESCRITAS = [
+        'METRO' => 'MT', 'METROS' => 'MT', 'MTS' => 'MT', 'MT' => 'MT',
+        'KILO' => 'KG', 'KILOS' => 'KG', 'KG' => 'KG',
+        'CU' => 'C/U', 'UN' => 'UN', 'UNIDAD' => 'UN', 'UNIDADES' => 'UN',
+    ];
+
+    /** @var array<string, int> formas aprendidas de lo corregido a mano: el nombre con espacios => forma_id, el más largo primero */
+    private array $formasAprendidas = [];
+
+    /** @var array<string, int> unidades aprendidas de lo corregido a mano: la palabra => unidad_id */
+    private array $unidadesAprendidas = [];
+
     public function interpretar(string $texto): array
     {
         $materiales = Material::with('alias')->where('activo', true)->get();
@@ -123,6 +141,7 @@ class LectorDeSolicitud
         $unidades = Unidad::where('activo', true)->get();
 
         $this->prepararBuscador($formas);
+        $this->cargarAprendidos();
 
         $lineas = [];
         $sinReconocer = [];
@@ -795,6 +814,33 @@ class LectorDeSolicitud
         }
     }
 
+    /** Lo que aprendió de lo corregido a mano (AprendizajeDePedidos), salvo lo que se dejó de usar. */
+    private function cargarAprendidos(): void
+    {
+        $aprendidos = AliasAprendido::where('activo', true)->get();
+
+        $this->formasAprendidas = [];
+        foreach ($aprendidos->where('campo', 'forma_id') as $a) {
+            $this->formasAprendidas[$this->conEspacios($a->alias)] = $a->valor_id;
+        }
+        uksort($this->formasAprendidas, fn ($a, $b) => mb_strlen((string) $b) <=> mb_strlen((string) $a));
+
+        $this->unidadesAprendidas = $aprendidos->where('campo', 'unidad_venta_id')
+            ->mapWithKeys(fn ($a) => [$this->normalizar($a->alias) => $a->valor_id])->all();
+    }
+
+    /** La forma que leen las reglas solas, sin lo aprendido: para no aprender lo que ya se lee. */
+    public function formaDe(string $texto): ?Forma
+    {
+        return $this->buscarForma($this->normalizar($texto), $texto, Forma::where('activo', true)->get());
+    }
+
+    /** La palabra pegada a la cantidad, donde se dice la unidad: "3 LIBRAS Inconel" da LIBRAS. */
+    public function palabraDeLaUnidad(string $renglon): ?string
+    {
+        return ($this->buscarCantidad($renglon, collect())[2] ?? null) ?: null;
+    }
+
     /** Un renglón por línea de pedido, sin la viñeta de la lista. */
     private function separarRenglones(string $texto): array
     {
@@ -1305,6 +1351,14 @@ class LectorDeSolicitud
             return $mejor;
         }
 
+        // Como la escribe algún cliente y se corrigió a mano: aprendido, el nombre más largo primero, con su plural.
+        foreach ($this->formasAprendidas as $alias => $formaId) {
+            $patron = implode('(?:E?S)?\s+', array_map(fn ($p) => preg_quote($p, '/'), explode(' ', (string) $alias))).'(?:E?S)?';
+            if (preg_match('/\b'.$patron.'\b/u', $conEspacios) && ($forma = $formas->firstWhere('id', $formaId))) {
+                return $forma;
+            }
+        }
+
         /*
           Recien si no escribieron el nombre entero, las abreviaturas.
 
@@ -1396,20 +1450,21 @@ class LectorDeSolicitud
 
         $cantidad = (float) $numero;
         $resto = $this->normalizar($m[2]);
+        // La palabra entera pegada a la cantidad: con ella se aprende la unidad.
+        $palabra = preg_match('/^\s*(\p{L}[\p{L}\/.]*)/u', $m[2], $w) ? $this->normalizar($w[1]) : '';
 
-        $porTexto = [
-            'METRO' => 'MT', 'METROS' => 'MT', 'MTS' => 'MT', 'MT' => 'MT',
-            'KILO' => 'KG', 'KILOS' => 'KG', 'KG' => 'KG',
-            'CU' => 'C/U', 'UN' => 'UN', 'UNIDAD' => 'UN', 'UNIDADES' => 'UN',
-        ];
+        $aprendida = $this->unidadesAprendidas[$palabra] ?? null;
+        if ($aprendida !== null && ($unidad = $unidades->firstWhere('id', $aprendida))) {
+            return [$cantidad, $unidad, $palabra];
+        }
 
-        foreach ($porTexto as $texto => $codigo) {
+        foreach (self::UNIDADES_ESCRITAS as $texto => $codigo) {
             if (str_starts_with($resto, $texto)) {
-                return [$cantidad, $unidades->firstWhere('codigo', $codigo)];
+                return [$cantidad, $unidades->firstWhere('codigo', $codigo), $palabra];
             }
         }
 
-        return [$cantidad, $unidades->firstWhere('codigo', 'UN')];
+        return [$cantidad, $unidades->firstWhere('codigo', 'UN'), $palabra];
     }
 
     /**
