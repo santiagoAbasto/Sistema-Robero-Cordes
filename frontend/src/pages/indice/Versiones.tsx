@@ -25,7 +25,7 @@ export default function Versiones({ consultaId }: { consultaId: number }) {
 
       {datos.map((v) => {
         const actual = v.id === consultaId
-        const etiqueta = v.emitida ? `R${v.revision}` : 'Borrador'
+        const etiqueta = (v.emitida ? `R${v.revision}` : 'Borrador') + (v.anulada ? ' · anulada' : '')
 
         return (
           <Link

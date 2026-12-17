@@ -115,4 +115,11 @@ return [
         'name' => env('MAIL_FROM_NAME', env('APP_NAME', 'Laravel')),
     ],
 
+    /*
+    | Compras: los pedidos a proveedores salen de verdad sólo con esto en true.
+    | Mientras Outlook no esté conectado, el envío es simulado: el correo se
+    | arma y queda guardado, pero no le llega a nadie.
+    */
+    'compras_envio_real' => (bool) env('COMPRAS_ENVIO_REAL', false),
+
 ];

@@ -453,16 +453,13 @@ export function plata(valor: string | number | null | undefined): string {
   return numero.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
-/** Cantidades: sin decimales cuando es entero. */
+/** Cantidades: sin decimales cuando es entero; hasta 3 si los tiene (0,125 m). */
 export function cantidad(valor: string | number | null | undefined): string {
   if (valor === null || valor === undefined || valor === '') return '—'
   const numero = typeof valor === 'string' ? Number(valor) : valor
   if (Number.isNaN(numero)) return '—'
 
-  return numero.toLocaleString('es-AR', {
-    minimumFractionDigits: Number.isInteger(numero) ? 0 : 2,
-    maximumFractionDigits: 2,
-  })
+  return numero.toLocaleString('es-AR', { maximumFractionDigits: 3 })
 }
 
 /**
@@ -980,6 +977,7 @@ export interface VersionDeCotizacion {
   fecha: string | null
   total: number
   estado: string
+  anulada?: boolean
 }
 
 export async function versionesDe(id: number) {
@@ -1049,6 +1047,41 @@ export async function cambiarEstadoConsulta(
  */
 export async function cambiarTipoDeConsulta(id: number, tipo: 'Cotizacion' | 'Pedido') {
   await api.post(`/consultas/${id}/tipo`, { tipo })
+}
+
+/** Corrige el N° de pedido del cliente de una emitida, sin revisión nueva. */
+export async function cambiarNroDePedido(id: number, nro: string) {
+  await api.put(`/consultas/${id}/nro-pedido`, { solicitud_nro: nro })
+}
+
+/**
+ * Abre el PDF de una factura, remito o nota, de la carpeta de red. La pestaña se
+ * abre antes de pedirlo: abierta después de esperar, el navegador la bloquea.
+ */
+export async function verPdfDeComprobante(consultaId: number, comprobanteId: number, cual: 'emitido' | 'escaneado') {
+  const ventana = window.open('', '_blank')
+
+  try {
+    const { data } = await api.get<Blob>(`/consultas/${consultaId}/comprobantes/${comprobanteId}/pdf/${cual}`, {
+      responseType: 'blob',
+    })
+    const url = URL.createObjectURL(data)
+    if (ventana) ventana.location.href = url
+    else window.location.href = url
+  } catch (err) {
+    ventana?.close()
+    throw err
+  }
+}
+
+/** Anula una emitida que salió mal: deja de listarse y buscarse; sigue en la ficha. */
+export async function anularConsulta(id: number, motivo: string) {
+  await api.post(`/consultas/${id}/anular`, { motivo })
+}
+
+/** Deshace la anulación. */
+export async function reactivarConsulta(id: number) {
+  await api.post(`/consultas/${id}/reactivar`)
 }
 
 export interface DatosDeLaVenta {

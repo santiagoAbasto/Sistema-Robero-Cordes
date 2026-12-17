@@ -555,10 +555,10 @@ final class Herramientas
         $e->load(['contactos.medios.tipoMedio', 'campos', 'razonesSociales', 'relaciones', 'localidad', 'provincia', 'rubro']);
         $ve = $this->usuario->veImportes();
 
-        $porEstado = DB::table('consultas')->where('empresa_id', $e->id)->whereNull('deleted_at')->selectRaw('tipo, estado, count(*) n')->groupBy('tipo', 'estado')->get();
-        $fechas = DB::table('consultas')->where('empresa_id', $e->id)->whereNull('deleted_at')->where('tipo', 'Cotizacion')->where('estado', '!=', 'Borrador')->selectRaw('min(fecha) primera, max(fecha) ultima, count(*) n')->first();
+        $porEstado = DB::table('consultas')->where('empresa_id', $e->id)->whereNull('deleted_at')->whereNull('anulada_el')->selectRaw('tipo, estado, count(*) n')->groupBy('tipo', 'estado')->get();
+        $fechas = DB::table('consultas')->where('empresa_id', $e->id)->whereNull('deleted_at')->whereNull('anulada_el')->where('tipo', 'Cotizacion')->where('estado', '!=', 'Borrador')->selectRaw('min(fecha) primera, max(fecha) ultima, count(*) n')->first();
         $materiales = DB::table('consulta_lineas as l')->join('consultas as c', 'c.id', '=', 'l.consulta_id')->leftJoin('materiales as m', 'm.id', '=', 'l.material_id')
-            ->where('c.empresa_id', $e->id)->whereNull('c.deleted_at')->whereNotNull('m.nombre')->where('l.quitada', false)
+            ->where('c.empresa_id', $e->id)->whereNull('c.deleted_at')->whereNull('c.anulada_el')->whereNotNull('m.nombre')->where('l.quitada', false)
             ->selectRaw('m.nombre, count(*) n')->groupBy('m.nombre')->orderByDesc('n')->limit(6)->get();
 
         $r = [
@@ -580,7 +580,7 @@ final class Herramientas
 
         if ($ve) {
             $r['cotizado_por_moneda'] = DB::table('consulta_lineas as l')->join('consultas as c', 'c.id', '=', 'l.consulta_id')->leftJoin('monedas as mo', 'mo.id', '=', 'c.moneda_id')
-                ->where('c.empresa_id', $e->id)->whereNull('c.deleted_at')->where('c.tipo', 'Cotizacion')->where('c.estado', '!=', 'Borrador')
+                ->where('c.empresa_id', $e->id)->whereNull('c.deleted_at')->whereNull('c.anulada_el')->where('c.tipo', 'Cotizacion')->where('c.estado', '!=', 'Borrador')
                 ->where('l.quitada', false)->where('l.no_cotizada', false)->whereNull('l.alternativa_de_id')
                 ->selectRaw('mo.nombre moneda, sum(l.importe) importe')->groupBy('mo.nombre')->get()
                 ->map(fn ($x) => ['moneda' => $x->moneda ?? 'Sin moneda', 'importe' => round((float) $x->importe, 2)])->values()->all();

@@ -12,6 +12,8 @@ import type { LineaInterpretada } from '../types/indice'
 
 export type LineaDeAntecedente = {
   indice_pedido: number
+  /** La línea de la cotización vieja: se elige para armar una nueva. */
+  id: number
   material: string | null
   forma: string | null
   medidas: string
@@ -60,6 +62,21 @@ export async function buscarAntecedentes(
     tolerancia: opciones?.tolerancia,
     excluir_consulta: opciones?.excluirConsulta,
   })
+
+  return data
+}
+
+/** Un borrador nuevo para una empresa, con las líneas elegidas de una o varias cotizaciones viejas. */
+export async function armarDesdeAntecedentes(datos: {
+  empresa_id: number
+  lineas: number[]
+  con_precios: boolean
+  solicitud_texto?: string
+}) {
+  const { data } = await api.post<{ mensaje: string; consulta_id: number; sin_precio: number }>(
+    '/antecedentes/armar',
+    datos,
+  )
 
   return data
 }

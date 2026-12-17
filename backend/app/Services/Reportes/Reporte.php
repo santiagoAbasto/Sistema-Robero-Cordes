@@ -120,7 +120,7 @@ abstract class Reporte
     {
         $q = DB::table('consultas as c')
             ->join('empresas as e', 'e.id', '=', 'c.empresa_id')
-            ->whereNull('c.deleted_at')
+            ->whereNull('c.deleted_at')->whereNull('c.anulada_el')
             ->where('c.tipo', 'Cotizacion')
             ->where('c.estado', '!=', 'Borrador');
 

@@ -48,7 +48,7 @@ final class ReporteDeComprobantes extends Reporte
         $comprobantes = DB::table('consulta_comprobantes as k')
             ->join('consultas as c', 'c.id', '=', 'k.consulta_id')
             ->join('empresas as e', 'e.id', '=', 'c.empresa_id')
-            ->whereNull('c.deleted_at')->where('c.estado', '!=', 'Borrador')
+            ->whereNull('c.deleted_at')->whereNull('c.anulada_el')->where('c.estado', '!=', 'Borrador')
             ->when($f->desde, fn ($q, $v) => $q->whereDate('k.fecha', '>=', $v))
             ->when($f->hasta, fn ($q, $v) => $q->whereDate('k.fecha', '<=', $v));
         $this->filtrarCotizaciones($comprobantes, conFecha: false);

@@ -866,6 +866,16 @@ class LectorDeSolicitud
 
         $material = $this->buscarMaterial($renglon, $materiales);
 
+        // "Aluminio 5052 H32": el catalogo tiene la aleacion sin el temple. Se
+        // cotiza la aleacion y el temple va a caracteristicas; antes la linea
+        // entraba sin material (Roberto, 16-12-2026).
+        $temple = null;
+
+        if ($material === null && preg_match('/\b([1-8]\d{3})\s*-?\s*([HT]\d{1,4})\b/iu', $renglon, $t)) {
+            $material = $this->buscarMaterial(str_replace($t[0], $t[1], $renglon), $materiales);
+            $temple = $material !== null ? mb_strtoupper($t[2]) : null;
+        }
+
         // Si el catalogo no lo encontro, la designacion que nombro el cliente
         // queda como lo que pidio: en "CODO 90° ... ASTM A403 AISI 310 ..."
         // (Roberto, 14-10) el material se perdia. No se elige ningun grado:
@@ -894,7 +904,7 @@ class LectorDeSolicitud
             'unidad' => $unidad?->codigo,
             // Con o sin costura, laminada, la norma: lo que el cliente ya
             // escribio en el renglon no hace falta volver a tipearlo.
-            'caracteristicas' => $this->caracteristicasDe($renglon),
+            'caracteristicas' => implode(' · ', array_filter([$temple, $this->caracteristicasDe($renglon)])) ?: null,
             // Lo que pidió el cliente arranca igual a lo que se va a cotizar,
             // salvo que haya nombrado un material que no esta en el catalogo.
             'igual_a_lo_pedido' => $pedido === null,
@@ -1003,6 +1013,14 @@ class LectorDeSolicitud
 
         if (preg_match('/\bDUPLEX\b/iu', $limpio) && ! preg_match('/\bACERO\b/iu', $limpio)) {
             $bases[] = 'ACERO '.$limpio;
+        }
+
+        // Con el grado dicho (2507, S32750) el SUPER sobra, y empataba con
+        // "Acero Duplex Super": la linea quedaba sin material (Roberto, 16-12-2026).
+        if (preg_match('/\bSUPER\s+DUPLEX\b/iu', $limpio) && preg_match('/\b(?:25\d\d|S3\d{4})\b/iu', $limpio)) {
+            foreach ($bases as $base) {
+                $bases[] = preg_replace('/\bSUPER\s+/iu', '', $base);
+            }
         }
 
         $encontrados = [];
@@ -1473,7 +1491,7 @@ class LectorDeSolicitud
               Leer 1,5 como largo daba un tubo de milimetro y medio.
             */
             if (preg_match('/('.$numero.')\s*(MM|CM|MTS?|METROS?|M)?\s*(?:DE\s+)?(?:PARED|ESPESOR)/iu', $renglon, $p)) {
-                $medidas['espesor_mm'] = $this->aMilimetros($p[1], ($p[2] ?? '') !== '' ? $p[2] : 'MM');
+                $medidas['espesor_mm'] = $this->aMilimetros($p[1], ($p[2] ?? '') !== '' ? $p[2] : 'MM', false);
             }
 
             /*
@@ -1502,7 +1520,7 @@ class LectorDeSolicitud
         $espesorDicho = null;
 
         if (preg_match('/\b(?:ESPESOR|ESP)\.?\s*:?\s*('.$numero.')\s*(MM|CM)?/iu', $renglon, $e)) {
-            $espesorDicho = $this->aMilimetros($e[1], $e[2] ?? '');
+            $espesorDicho = $this->aMilimetros($e[1], $e[2] ?? '', false);
             $renglon = str_replace($e[0], ' ', $renglon);
         }
 
@@ -1683,13 +1701,19 @@ class LectorDeSolicitud
         return [null, null, null];
     }
 
-    private function aMilimetros(string $valor, string $unidad): float
+    private function aMilimetros(string $valor, string $unidad, bool $conMiles = true): float
     {
         $factor = match (true) {
             (bool) preg_match('/^(M|MTS?|METROS?)$/i', $unidad) => 1000,
             strcasecmp($unidad, 'CM') === 0 => 10,
             default => 1,
         };
+
+        // "Longitud: 1.000 mm" es mil: el punto de los miles, como se escribe
+        // aca. No en metros ("2.500 m" son dos metros y medio) ni en un espesor.
+        if ($conMiles && $factor === 1 && preg_match('/^[1-9]\d{0,2}(?:\.\d{3})+$/', $valor)) {
+            $valor = str_replace('.', '', $valor);
+        }
 
         return (float) str_replace(',', '.', $valor) * $factor;
     }

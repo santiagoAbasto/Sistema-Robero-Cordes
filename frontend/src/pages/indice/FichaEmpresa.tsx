@@ -67,7 +67,8 @@ export default function FichaEmpresa() {
   const ubicacion = useLocation()
   const { hash, state: alLlegar } = ubicacion
   const navigate = useNavigate()
-  const solapa = (SOLAPAS.find((s) => `#${s}` === hash) ?? 'cotizaciones') as Solapa
+  // De entrada, todo el hilo junto: cotizaciones, pedidos y observaciones (Roberto, 16-12-2026).
+  const solapa = (SOLAPAS.find((s) => `#${s}` === hash) ?? 'todo') as Solapa
 
   // Modo modificar de los datos de la ficha.
   const [editando, setEditando] = useState(false)
@@ -390,6 +391,16 @@ export default function FichaEmpresa() {
         onQuitar={(c) => setAArchivar({ tipo: 'campo', id: c.id, nombre: c.titulo })}
       />}
 
+      {solapa === 'todo' && <Historial
+        id="todo"
+        titulo="Todo"
+        consultas={hiloCompleto(empresa)}
+        ayuda="Cotizaciones, pedidos y observaciones juntos, del más nuevo al más viejo: todo el hilo con la empresa."
+        accion={empresa.activa ? { texto: '+ Nueva cotización', to: `/empresas/${empresa.id}/agregar?tipo=Cotizacion` } : undefined}
+        empresaId={empresa.id}
+        conTipo
+      />}
+
       {solapa === 'cotizaciones' && <Historial
         id="cotizaciones"
         titulo="Cotizaciones"
@@ -500,8 +511,15 @@ export default function FichaEmpresa() {
 
 /* ---------------------------------------------------------------- los datos */
 
-const SOLAPAS = ['contactos', 'facturacion', 'condiciones', 'cotizaciones', 'pedidos', 'observaciones'] as const
+const SOLAPAS = ['contactos', 'facturacion', 'condiciones', 'todo', 'cotizaciones', 'pedidos', 'observaciones'] as const
 type Solapa = (typeof SOLAPAS)[number]
+
+/** Cotizaciones, pedidos y observaciones en un solo hilo, la más nueva primero. */
+function hiloCompleto(empresa: Empresa): Consulta[] {
+  return [...(empresa.cotizaciones ?? []), ...(empresa.pedidos ?? []), ...(empresa.observaciones_empresa ?? [])].sort(
+    (a, b) => (b.fecha ?? '').localeCompare(a.fecha ?? '') || b.id - a.id,
+  )
+}
 
 /**
  * Una solapa por sección, y se ve una sola.
@@ -524,6 +542,11 @@ function Solapas({
     { s: 'contactos', texto: 'Contactos', n: empresa.contactos?.length ?? 0 },
     { s: 'facturacion', texto: 'Se factura a', n: empresa.razones_sociales?.length ?? 0 },
     { s: 'condiciones', texto: 'Condiciones', n: empresa.campos?.length ?? 0 },
+    {
+      s: 'todo',
+      texto: 'Todo',
+      n: (empresa.cotizaciones?.length ?? 0) + (empresa.pedidos?.length ?? 0) + (empresa.observaciones_empresa?.length ?? 0),
+    },
     { s: 'cotizaciones', texto: 'Cotizaciones', n: empresa.cotizaciones?.length ?? 0 },
     { s: 'pedidos', texto: 'Pedidos', n: empresa.pedidos?.length ?? 0 },
     { s: 'observaciones', texto: 'Observaciones', n: empresa.observaciones_empresa?.length ?? 0 },
@@ -904,6 +927,7 @@ function Historial({
   accion,
   empresaId,
   sinImprimir,
+  conTipo,
 }: {
   id: string
   titulo: string
@@ -913,6 +937,8 @@ function Historial({
   accion?: { texto: string; to: string }
   empresaId: number
   sinImprimir?: boolean
+  /** En el hilo completo cada entrada dice qué es. */
+  conTipo?: boolean
 }) {
   const [visibles, setVisibles] = useState(10)
   // Por defecto, cajas abiertas: se ve cada cotización entera sin tener que
@@ -971,8 +997,9 @@ function Historial({
                 key={c.id}
                 consulta={c}
                 empresaId={empresaId}
-                sinImprimir={sinImprimir}
+                sinImprimir={sinImprimir || c.tipo === 'Observacion'}
                 vista={vista}
+                conTipo={conTipo}
               />
             ))}
           </ul>
@@ -1002,11 +1029,13 @@ function EntradaHistorial({
   empresaId,
   sinImprimir,
   vista,
+  conTipo,
 }: {
   consulta: Consulta
   empresaId: number
   sinImprimir?: boolean
   vista: 'cards' | 'lista'
+  conTipo?: boolean
 }) {
   const navigate = useNavigate()
   const [usando, setUsando] = useState(false)
@@ -1076,6 +1105,11 @@ function EntradaHistorial({
           strokeWidth={2.4}
           className={`shrink-0 text-faint transition-transform ${abierto ? 'rotate-90' : ''}`}
         />
+        {conTipo && (
+          <Chip tono={consulta.tipo === 'Observacion' ? 'neutro' : consulta.tipo === 'Pedido' ? 'violeta' : 'brand'}>
+            {consulta.tipo === 'Observacion' ? 'Observación' : consulta.tipo === 'Pedido' ? 'Pedido' : 'Cotización'}
+          </Chip>
+        )}
         <span className="text-[12.5px] font-semibold text-ink">{fecha(consulta.fecha)}</span>
         {/*
           El número con su revisión: es por el que pregunta el cliente, y cada
@@ -1108,8 +1142,16 @@ function EntradaHistorial({
           </>
         )}
         <div className="ml-auto flex items-center gap-2">
+          {/* Anulada: acá sigue, marcada; en listados y búsquedas ya no sale. */}
+          {consulta.anulada && (
+            <Chip tono="ambar">
+              Anulada{consulta.anulada.motivo ? `: ${consulta.anulada.motivo}` : ''}
+            </Chip>
+          )}
           {consulta.total > 0 && (
-            <span className="text-[12px] font-semibold text-ink">{plata(consulta.total)}</span>
+            <span className={`text-[12px] font-semibold ${consulta.anulada ? 'text-faint line-through' : 'text-ink'}`}>
+              {plata(consulta.total)}
+            </span>
           )}
           {/* Lo que se va sabiendo de la venta: pedido, remito, factura. */}
           {consulta.estado === 'Vendida' && (consulta.nro_pedido_interno || consulta.nro_remito || consulta.nro_factura) && (

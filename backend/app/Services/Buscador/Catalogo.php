@@ -248,6 +248,7 @@ final class Catalogo
             'borrador' => 'Borrador', 'vendid' => 'Vendida', 'venta' => 'Vendida', 'confirmad' => 'Confirmada',
             'emitid' => 'Confirmada', 'declinad' => Consulta::DECLINADA, 'cerrad' => Consulta::CERRADA,
             'vencid' => Consulta::VENCIDA, 'sin cotizar' => 'Sin cotizar',
+            'rechazad' => Consulta::OC_RECHAZADA,
         ];
 
         foreach ($porRaiz as $raiz => $estado) {

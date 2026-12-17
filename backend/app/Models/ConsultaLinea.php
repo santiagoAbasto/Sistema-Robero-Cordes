@@ -58,9 +58,9 @@ class ConsultaLinea extends Model
         'no_cotizada' => 'boolean',
         // Si el factor lo saco la cuenta o lo puso una persona.
         'factor_calculado' => 'boolean',
-        'cantidad' => 'decimal:2',
-        'cantidad_pedida' => 'decimal:2',
-        'cantidad_facturar' => 'decimal:2',
+        'cantidad' => 'decimal:3',
+        'cantidad_pedida' => 'decimal:3',
+        'cantidad_facturar' => 'decimal:3',
         'factor_conversion' => 'decimal:4',
         'precio_unitario' => 'decimal:2',
         'precio_por_kilo' => 'decimal:2',
@@ -276,7 +276,7 @@ class ConsultaLinea extends Model
     public function recalcular(): void
     {
         if ($this->cambiaDeUnidad() && $this->factor_conversion) {
-            $this->cantidad_facturar = round((float) $this->cantidad * (float) $this->factor_conversion, 2);
+            $this->cantidad_facturar = round((float) $this->cantidad * (float) $this->factor_conversion, 3);
 
             if ($this->precio_por_kilo) {
                 $this->importe = round((float) $this->cantidad_facturar * (float) $this->precio_por_kilo, 2);

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Resources\EmpresaListaResource;
 use App\Http\Resources\EmpresaResource;
+use App\Models\Consulta;
 use App\Models\Empresa;
 use Illuminate\Http\Request;
 
@@ -127,6 +128,9 @@ class EmpresaController extends Controller
             'razonesSociales.provinciaSede',
             'campos',
             'localidad', 'provincia', 'pais', 'rubro',
+            // La ficha muestra también las anuladas, marcadas (cliente, 16-12-2026).
+            'consultas' => fn ($q) => $q->withoutGlobalScope(Consulta::SIN_ANULADAS),
+            'consultas.anuladaPor:id,name',
             'consultas.lineas.material',
             'consultas.lineas.forma',
             'consultas.lineas.unidadVenta',

@@ -3,7 +3,7 @@ import { NavLink, useLocation } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { ChevronRight } from 'lucide-react'
 import Logo from './Logo'
-import { NAVIGATION } from '../data/navigation'
+import { NAVIGATION, bloqueada } from '../data/navigation'
 import type { NavNode } from '../types'
 
 /*
@@ -24,8 +24,19 @@ function NavBadge({ label }: { label: string }) {
   )
 }
 
+/** Lo que está en construcción (sólo en local): se ve, en gris, pero no se abre. */
+const EN_CONSTRUCCION = 'En construcción'
+
 function DirectItem({ node, onNavigate }: { node: NavNode; onNavigate?: () => void }) {
   const Icon = node.icon
+  if (bloqueada(node.to)) {
+    return (
+      <div aria-disabled="true" title={EN_CONSTRUCCION} className={`${ROW} cursor-not-allowed font-semibold text-navy-group/40`}>
+        <Icon size={17} strokeWidth={1.9} className="mt-[1px] shrink-0" />
+        <span className="flex-1 text-left">{node.label}</span>
+      </div>
+    )
+  }
   return (
     <NavLink
       to={node.to!}
@@ -50,6 +61,7 @@ function Group({ node, onNavigate }: { node: NavNode; onNavigate?: () => void })
   const { pathname } = useLocation()
   const Icon = node.icon
   const childActive = node.children!.some((c) => pathname === c.to)
+  const todoEnConstruccion = node.children!.every((c) => bloqueada(c.to))
   const [open, setOpen] = useState(childActive)
 
   useEffect(() => {
@@ -63,10 +75,13 @@ function Group({ node, onNavigate }: { node: NavNode; onNavigate?: () => void })
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
+        title={todoEnConstruccion ? EN_CONSTRUCCION : undefined}
         className={`${ROW} font-semibold ${
-          childActive || open
-            ? 'text-white'
-            : 'text-navy-group hover:bg-white/[0.06] hover:text-white'
+          todoEnConstruccion
+            ? 'text-navy-group/40 hover:bg-white/[0.04]'
+            : childActive || open
+              ? 'text-white'
+              : 'text-navy-group hover:bg-white/[0.06] hover:text-white'
         }`}
       >
         <Icon size={17} strokeWidth={1.9} className="mt-[1px] shrink-0" />
@@ -100,7 +115,17 @@ function Group({ node, onNavigate }: { node: NavNode; onNavigate?: () => void })
               renglones y necesita las dos.
             */}
             <div className="ml-[19px] flex flex-col gap-px border-l border-white/[0.16] py-1 pl-2.5">
-              {node.children!.map((child) => (
+              {node.children!.map((child) =>
+                bloqueada(child.to) ? (
+                  <span
+                    key={child.key}
+                    aria-disabled="true"
+                    title={EN_CONSTRUCCION}
+                    className="cursor-not-allowed rounded-md py-[6px] pl-2.5 pr-2.5 text-[12.5px] leading-[1.35] text-white/25"
+                  >
+                    {child.label}
+                  </span>
+                ) : (
                 <NavLink
                   key={child.key}
                   to={child.to}
@@ -117,7 +142,8 @@ function Group({ node, onNavigate }: { node: NavNode; onNavigate?: () => void })
                 >
                   {child.label}
                 </NavLink>
-              ))}
+                ),
+              )}
             </div>
           </motion.div>
         )}
