@@ -6,6 +6,7 @@ import {
   borrarComprobante,
   cambiarEstadoConsulta,
   editarComprobante,
+  verPdfDeComprobante,
   fecha as fmtFecha,
   guardarDatosDeLaVenta,
   hoy,
@@ -40,7 +41,18 @@ const OPCIONES: { estado: EstadoConsulta; boton: string; titulo: string; pide: s
     pide: '¿Qué pasó? Por ejemplo: no contestó los mensajes',
     obligatorio: true,
   },
+  // La compró y mandó la O/C, pero no se concretó (Roberto, 16-12-2026). Sale solo desde una vendida.
+  {
+    estado: 'O/C rechazada',
+    boton: 'Se rechazó la O/C',
+    titulo: 'O/C rechazada',
+    pide: '¿Por qué se rechazó la O/C?',
+    obligatorio: true,
+  },
 ]
+
+/** Los motivos de siempre de una O/C rechazada: un clic y queda escrito. */
+const MOTIVOS_OC = ['Falta de stock', 'Error en la O/C', 'El cliente la anuló']
 
 const ABIERTA: EstadoConsulta = 'Confirmada'
 
@@ -300,6 +312,17 @@ function Comprobantes({
             {c.importe !== null && <span className="font-semibold tabular-nums text-ink">{plata(c.importe)}</span>}
             {c.nota && <span className="min-w-0 flex-1 truncate text-muted">{c.nota}</span>}
             <span className="ml-auto flex gap-2">
+              {/* El PDF que dejó el sistema de facturación en la red, si está. */}
+              {c.pdfs?.includes('emitido') && (
+                <Boton variante="texto" onClick={() => verPdfDeComprobante(consulta.id, c.id, 'emitido').catch((e) => onError(mensajeDeError(e)))}>
+                  Ver PDF
+                </Boton>
+              )}
+              {c.pdfs?.includes('escaneado') && (
+                <Boton variante="texto" onClick={() => verPdfDeComprobante(consulta.id, c.id, 'escaneado').catch((e) => onError(mensajeDeError(e)))}>
+                  Ver firmado
+                </Boton>
+              )}
               <Boton variante="texto" onClick={() => abrir(c)}>
                 Editar
               </Boton>
@@ -495,10 +518,17 @@ export default function ComoSiguio({
             <Boton variante="texto" onClick={() => setCorrigiendo(true)}>
               Corregir
             </Boton>
+            {consulta.estado === 'Vendida' && (
+              <Boton variante="texto" onClick={() => elegir('O/C rechazada')}>
+                Se rechazó la O/C
+              </Boton>
+            )}
           </>
         ) : !elegido ? (
           <>
-            {OPCIONES.filter((o) => o.estado !== consulta.estado).map((o) => (
+            {OPCIONES.filter(
+              (o) => o.estado !== consulta.estado && (o.estado !== 'O/C rechazada' || consulta.estado === 'Vendida'),
+            ).map((o) => (
               <Boton key={o.estado} variante="suave" onClick={() => elegir(o.estado)}>
                 {o.boton}
               </Boton>
@@ -560,6 +590,18 @@ export default function ComoSiguio({
             // Al cerrar o reabrir, una sola fecha; no ocupa media pantalla.
             <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <Texto etiqueta="¿Cuándo?" type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} />
+            </div>
+          )}
+          {elegido === 'O/C rechazada' && (
+            <div className="flex flex-wrap items-center gap-2">
+              {MOTIVOS_OC.map((m) => (
+                <Boton key={m} variante="suave" onClick={() => setComentario(m)}>
+                  {m}
+                </Boton>
+              ))}
+              <span className="text-[11.5px] text-muted">
+                Deja de contar como venta; los números del pedido y los comprobantes quedan guardados.
+              </span>
             </div>
           )}
           <AreaTexto

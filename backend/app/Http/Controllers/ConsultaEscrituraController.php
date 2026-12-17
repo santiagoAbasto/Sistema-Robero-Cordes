@@ -18,9 +18,11 @@ use App\Models\Material;
 use App\Models\MotivoCambio;
 use App\Models\Observacion;
 use App\Models\Unidad;
+use App\Services\ComprobantesEnRed;
 use App\Services\CalculadoraDePeso;
 use App\Services\CalculadoraFactor;
 use App\Services\CondicionesDeLaFicha;
+use App\Services\AprendizajeDePedidos;
 use App\Services\InterpreteIA;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -275,6 +277,64 @@ class ConsultaEscrituraController extends Controller
     }
 
     /**
+     * Anula una emitida que salio con un error (cliente, 16-12-2026): deja de
+     * aparecer en listados, busquedas, tablero y reportes, y sigue en la ficha
+     * de su empresa, marcada. No se borra nada y se puede reactivar.
+     */
+    public function anular(Request $request, Consulta $consulta)
+    {
+        $this->soloSiPuedeModificar($request);
+
+        abort_if($consulta->tipo === 'Observacion', 422, 'Una observación no se anula.');
+        abort_unless($consulta->estaEmitida(), 422, 'Un borrador no se anula: se elimina y va a la papelera.');
+        abort_if($consulta->estado === 'Vendida', 422, 'Está marcada como vendida: primero corregí «¿Cómo siguió?».');
+        abort_if($consulta->anulada_el !== null, 422, 'Ya está anulada.');
+
+        $datos = $request->validate(
+            ['motivo' => ['required', 'string', 'max:500']],
+            ['motivo.required' => 'Escribí por qué se anula. Por ejemplo: salió con un error y se hizo la R1.'],
+        );
+
+        $consulta->update([
+            'anulada_el' => now(),
+            'anulada_por_id' => $request->user()->id,
+            'motivo_anulacion' => trim($datos['motivo']),
+        ]);
+
+        return new ConsultaResource($this->recargar($consulta));
+    }
+
+    /** Vuelve a mostrar una anulada en listados y busquedas. */
+    public function reactivar(Request $request, Consulta $consulta)
+    {
+        $this->soloSiPuedeModificar($request);
+
+        $consulta->update(['anulada_el' => null, 'anulada_por_id' => null, 'motivo_anulacion' => null]);
+
+        return new ConsultaResource($this->recargar($consulta));
+    }
+
+    /**
+     * Corrige el N° de pedido del cliente (el del portal o la licitacion) sin
+     * generar una revision (cliente, 16-12-2026). Es un dato nuestro para
+     * encontrarla, no cambia lo que se le ofrecio. Queda en el control de
+     * cambios como cualquier edicion.
+     */
+    public function cambiarNroDePedido(Request $request, Consulta $consulta)
+    {
+        $this->soloSiPuedeModificar($request);
+
+        abort_if($consulta->tipo === 'Observacion', 422, 'Una observacion no tiene N° de pedido.');
+
+        $datos = $request->validate(['solicitud_nro' => ['nullable', 'string', 'max:60']]);
+        $nro = trim((string) ($datos['solicitud_nro'] ?? ''));
+
+        $consulta->update(['solicitud_nro' => $nro !== '' ? $nro : null]);
+
+        return new ConsultaResource($this->recargar($consulta));
+    }
+
+    /**
      * Copia el contenido de una cotizacion en otra.
      *
      * Las lineas con todo lo suyo —lo pedido, las medidas, el calculo, el
@@ -406,6 +466,96 @@ class ConsultaEscrituraController extends Controller
                     'lineas.unidadVenta', 'lineas.unidadFactura', 'usuario', 'moneda', 'condiciones'])
                     ->whereIn('id', collect($borradores)->pluck('id'))->get()
             ),
+        ], 201);
+    }
+
+    /**
+     * Antecedentes: un borrador nuevo con las lineas elegidas de una o varias
+     * cotizaciones viejas (las que coinciden con lo que pidio el cliente).
+     * La cabecera sale de la ficha de la empresa, como al copiar a otra; la
+     * moneda y el juego de condiciones, de la cotizacion de la primera linea.
+     * Una linea cotizada en otra moneda entra sin precio: sumar dolares con
+     * pesos daria un total falso.
+     */
+    public function desdeAntecedentes(Request $request)
+    {
+        $this->soloSiPuedeModificar($request);
+
+        $datos = $request->validate([
+            'empresa_id' => ['required', 'exists:empresas,id'],
+            'lineas' => ['required', 'array', 'min:1', 'max:200'],
+            'lineas.*' => ['integer', 'exists:consulta_lineas,id'],
+            'con_precios' => ['boolean'],
+            'solicitud_texto' => ['nullable', 'string', 'max:20000'],
+        ]);
+        $conPrecios = $request->boolean('con_precios', true);
+
+        $destino = Empresa::with('campos', 'contactos')->findOrFail($datos['empresa_id']);
+        $this->soloSiLaEmpresaEstaActiva($destino);
+
+        // En el orden en que se eligieron, que es el del pedido del cliente.
+        $ids = array_values(array_unique($datos['lineas']));
+        $lineas = ConsultaLinea::with('consulta')->findMany($ids)
+            ->filter(fn (ConsultaLinea $l) => $l->consulta !== null)
+            ->sortBy(fn (ConsultaLinea $l) => array_search($l->id, $ids))
+            ->values();
+        abort_if($lineas->isEmpty(), 422, 'Esas líneas ya no están disponibles.');
+
+        $base = $lineas->first()->consulta;
+        $sinPrecio = 0;
+
+        $borrador = DB::transaction(function () use ($request, $datos, $destino, $lineas, $base, $conPrecios, &$sinPrecio) {
+            $borrador = $destino->consultas()->create([
+                'tipo' => 'Cotizacion',
+                'fecha' => now()->toDateString(),
+                'validez_dias' => Consulta::VALIDEZ_POR_DEFECTO,
+                'contacto_id' => $destino->contactoPrincipal()?->id,
+                'razon_social_id' => $destino->razonSocialHabitual()?->id,
+                'usuario_id' => $request->user()->id,
+                'moneda_id' => $base->moneda_id,
+                'tipo_cambio' => $base->tipo_cambio,
+                'condicion_pago' => $destino->condicion_pago ?: $destino->campos->firstWhere('titulo', 'Tipo de pago')?->valor,
+                'lista_precios' => $destino->campos->firstWhere('titulo', 'Lista de precios')?->valor,
+                'estado' => 'Borrador',
+                'juego_condiciones' => $base->juego_condiciones,
+                // De donde salio cada linea queda para adentro, en la NOTA.
+                'nota' => 'Armada desde Antecedentes con líneas de: '
+                    .$lineas->pluck('consulta')->unique('id')->map(fn (Consulta $c) => $c->numero ?? '#'.$c->id)->implode(', ').'.',
+                'solicitud_texto' => $datos['solicitud_texto'] ?? null,
+            ]);
+            $borrador->recalcularVencimiento();
+            $borrador->save();
+
+            foreach ($lineas as $i => $linea) {
+                $copia = $linea->replicate(['id', 'consulta_id', 'created_at', 'updated_at']);
+                $copia->consulta_id = $borrador->id;
+                $copia->orden = $i + 1;
+                $copia->comprada = false;
+                $copia->alternativa_de_id = null;
+
+                $otraMoneda = $linea->consulta->moneda_id !== $base->moneda_id;
+                if (! $conPrecios || $otraMoneda) {
+                    $copia->precio_unitario = null;
+                    $copia->precio_por_kilo = null;
+                    $copia->importe = null;
+                    $sinPrecio += $conPrecios ? 1 : 0;
+                }
+
+                $copia->save();
+            }
+
+            $this->guardarCondiciones($borrador, CondicionesDeLaFicha::para($borrador));
+
+            return $borrador;
+        });
+
+        $cuantas = $lineas->count();
+
+        return response()->json([
+            'mensaje' => "Borrador creado con {$cuantas} ".($cuantas === 1 ? 'línea' : 'líneas').'.'
+                .($sinPrecio ? " {$sinPrecio} sin precio: estaban cotizadas en otra moneda." : ''),
+            'consulta_id' => $borrador->id,
+            'sin_precio' => $sinPrecio,
         ], 201);
     }
 
@@ -551,6 +701,11 @@ class ConsultaEscrituraController extends Controller
         $resultado = $interprete->interpretar($texto);
         $cuantas = count($resultado['lineas']);
 
+        // Para aprender: lo propuesto se compara después con lo que la persona guarde.
+        AprendizajeDePedidos::anotar($texto, $resultado, $request->user()?->id);
+        // Sin depender del programador de tareas del servidor: lo pendiente se revisa después de responder.
+        \Illuminate\Support\defer(fn () => app(AprendizajeDePedidos::class)->revisar());
+
         return response()->json([
             'lineas' => $resultado['lineas'],
             'sin_reconocer' => $resultado['sin_reconocer'],
@@ -616,6 +771,12 @@ class ConsultaEscrituraController extends Controller
         ]);
 
         $anterior = $consulta->estado;
+
+        abort_if(
+            $datos['estado'] === Consulta::OC_RECHAZADA && ! in_array($anterior, ['Vendida', Consulta::OC_RECHAZADA], true),
+            422,
+            'La O/C rechazada es de una que se compró: primero marcala con «La compró».',
+        );
 
         // La factura queda tambien en el hilo, con la fecha en que se vendio.
         if ($datos['estado'] === 'Vendida' && filled($datos['nro_factura'] ?? null)) {
@@ -750,6 +911,20 @@ class ConsultaEscrituraController extends Controller
             'importe.numeric' => 'El importe tiene que ser un número, por ejemplo 125000,50.',
             'importe.min' => 'El importe no puede ser negativo: una nota de crédito se carga con su importe en positivo.',
         ]);
+    }
+
+    /**
+     * El PDF de un comprobante, de la carpeta de red donde lo deja el sistema
+     * de facturacion: 'emitido' o, de un remito, 'escaneado' (el firmado).
+     */
+    public function pdfDeComprobante(Consulta $consulta, ConsultaComprobante $comprobante, string $cual)
+    {
+        abort_unless($comprobante->consulta_id === $consulta->id, 404);
+
+        $ruta = ComprobantesEnRed::pdfs($comprobante->tipo, $comprobante->numero)[$cual] ?? null;
+        abort_if($ruta === null, 404, 'No está el PDF en la carpeta de comprobantes.');
+
+        return response()->file($ruta, ['Content-Type' => 'application/pdf']);
     }
 
     /** Un renglón más: anticipo, saldo, remito, nota de crédito, vale del expreso... */
@@ -1619,7 +1794,7 @@ class ConsultaEscrituraController extends Controller
             'lineas.material', 'lineas.forma', 'lineas.unidadVenta',
             'lineas.unidadFactura', 'lineas.unidadPedida',
             'condiciones', 'observaciones.usuario', 'impresiones.contacto',
-            'impresiones.usuario', 'copiadaDe.empresa', 'emisor', 'comprobantes',
+            'impresiones.usuario', 'copiadaDe.empresa', 'emisor', 'comprobantes', 'anuladaPor:id,name',
         ]);
     }
 }

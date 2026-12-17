@@ -68,6 +68,12 @@ class ConsultaResource extends JsonResource
             'emitida' => $this->estaEmitida(),
             'emitida_el' => $this->emitida_el?->toIso8601String(),
             'emitida_por' => $this->whenLoaded('emisor', fn () => $this->emisor?->name),
+            // Anulada: no sale en listados ni búsquedas; en la ficha, marcada.
+            'anulada' => $this->anulada_el ? [
+                'el' => $this->anulada_el->toIso8601String(),
+                'por' => $this->relationLoaded('anuladaPor') ? $this->anuladaPor?->name : null,
+                'motivo' => $this->motivo_anulacion,
+            ] : null,
             'condicion_pago' => $this->condicion_pago,
             'lista_precios' => $this->lista_precios,
 
@@ -99,6 +105,8 @@ class ConsultaResource extends JsonResource
                 'id' => $c->id, 'tipo' => $c->tipo, 'numero' => $c->numero,
                 'fecha' => $c->fecha?->format('Y-m-d'), 'nota' => $c->nota,
                 'importe' => $c->importe !== null ? (float) $c->importe : null,
+                // Los PDF que hay en la carpeta de red: 'emitido' y, de un remito, 'escaneado'.
+                'pdfs' => array_keys(\App\Services\ComprobantesEnRed::pdfs($c->tipo, $c->numero)),
             ])),
             'juego_condiciones' => $this->juego_condiciones,
             'condiciones' => $this->whenLoaded('condiciones', fn () => $this->condiciones->map(fn ($c) => [

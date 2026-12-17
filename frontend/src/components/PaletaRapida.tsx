@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { Building2, CornerDownLeft, Search } from 'lucide-react'
-import { NAV_ROUTES } from '../data/navigation'
+import { NAV_ROUTES, bloqueada } from '../data/navigation'
 import { buscarEmpresas, useDebounce, useUltimasVistas } from '../lib/indice'
 import type { EmpresaVista } from '../lib/indice'
 import { Chip } from './ui'
@@ -32,6 +32,9 @@ import { Chip } from './ui'
 /** Una empresa de la lista: las que se dieron de baja se ven, pero marcadas. */
 type EmpresaDePaleta = EmpresaVista & { activa: boolean }
 
+/** Las pantallas a las que se puede ir (en local, sin las que están en construcción). */
+const RUTAS = NAV_ROUTES.filter((r) => !bloqueada(r.to))
+
 /** Sin acentos y en minúscula: "fórmulas" tiene que encontrarse con "formulas". */
 function plano(t: string): string {
   return t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -54,11 +57,11 @@ export default function PaletaRapida({
   const resultados = useMemo(() => {
     const q = plano(texto.trim())
 
-    if (!q) return NAV_ROUTES.slice(0, 8)
+    if (!q) return RUTAS.slice(0, 8)
 
     // También en la ayuda: con los nombres nuevos, "formula" o "listas"
     // tienen que seguir encontrando su pantalla.
-    return NAV_ROUTES.filter((d) => plano(`${d.parent ?? ''} ${d.label} ${d.ayuda ?? ''} ${d.to}`).includes(q)).slice(0, 8)
+    return RUTAS.filter((d) => plano(`${d.parent ?? ''} ${d.label} ${d.ayuda ?? ''} ${d.to}`).includes(q)).slice(0, 8)
   }, [texto])
 
   /*

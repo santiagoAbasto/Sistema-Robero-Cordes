@@ -15,7 +15,7 @@
     $conFacturacion ??= false;
     $conIva ??= fn ($monto) => $monto;
     $factorIva ??= 1.0;
-    $cantidad = fn ($v) => $v ? rtrim(rtrim(number_format((float) $v, 2, ',', '.'), '0'), ',') : '';
+    $cantidad = fn ($v) => $v ? rtrim(rtrim(number_format((float) $v, 3, ',', '.'), '0'), ',') : '';
     $metros = fn ($mm) => number_format((float) $mm / 1000, 2, ',', '.');
 @endphp
 <tr class="{{ $esAlternativa ? 'linea alternativa' : 'linea' }}">

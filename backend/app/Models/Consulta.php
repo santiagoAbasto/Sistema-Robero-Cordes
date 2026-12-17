@@ -34,7 +34,33 @@ class Consulta extends Model
         'ajuste_dif_cambio' => 'boolean',
         'revision' => 'integer',
         'emitida_el' => 'datetime',
+        'anulada_el' => 'datetime',
     ];
+
+    /** Nombre del filtro que saca las anuladas de listados y búsquedas. */
+    public const SIN_ANULADAS = 'sin_anuladas';
+
+    /*
+      Una anulada (cliente, 16-12-2026) no aparece en listados, búsquedas,
+      tablero ni reportes: confunde. Sigue en la ficha de su empresa y se abre
+      por su dirección, que se saltean este filtro a propósito. Las consultas
+      armadas a mano (DB::table) lo repiten con whereNull('anulada_el').
+    */
+    protected static function booted(): void
+    {
+        static::addGlobalScope(self::SIN_ANULADAS, fn (Builder $q) => $q->whereNull($q->getModel()->getTable().'.anulada_el'));
+    }
+
+    /** Por su dirección se abre igual, anulada o no. */
+    public function resolveRouteBindingQuery($query, $value, $field = null)
+    {
+        return parent::resolveRouteBindingQuery($query->withoutGlobalScope(self::SIN_ANULADAS), $value, $field);
+    }
+
+    public function anuladaPor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'anulada_por_id');
+    }
 
     protected $appends = ['total', 'esta_vencida', 'dias_para_vencer', 'lineas_iguales_a_lo_pedido', 'total_kilos'];
 
@@ -252,6 +278,9 @@ class Consulta extends Model
      */
     public const DECLINADA = 'Declinada';
 
+    /** La compro, mando la O/C y no se concreto: falta de stock, un error (Roberto, 16-12-2026). */
+    public const OC_RECHAZADA = 'O/C rechazada';
+
     /**
      * Los estados que puede tener una cotizacion, en el orden en que suceden.
      *
@@ -268,6 +297,7 @@ class Consulta extends Model
         self::DECLINADA,
         self::CERRADA,
         self::VENCIDA,
+        self::OC_RECHAZADA,
     ];
 
     /**
@@ -282,7 +312,7 @@ class Consulta extends Model
     public function recalcularDeclinacion(): void
     {
         if ($this->estaEmitida()
-            || in_array($this->estado, ['Vendida', self::CERRADA, self::VENCIDA], true)) {
+            || in_array($this->estado, ['Vendida', ...self::ESTADOS_DE_CIERRE], true)) {
             return;
         }
 
@@ -303,7 +333,7 @@ class Consulta extends Model
     }
 
     /** Los dos finales de los que no se vuelve solo: los cierra una persona. */
-    public const ESTADOS_DE_CIERRE = [self::CERRADA, self::VENCIDA];
+    public const ESTADOS_DE_CIERRE = [self::CERRADA, self::VENCIDA, self::OC_RECHAZADA];
 
     /** El valor del filtro de estado que junta lo que todavia no salio: borradores y cotizaciones guardadas sin emitir. */
     public const SIN_EMITIR = 'Sin emitir';

@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Calculator, Check, Copy, Download, Eye, EyeOff, FilePlus2, Layers, Lock, Mail, MessageCircle, Plus, Send, Trash2, Wand2, Scale } from 'lucide-react'
+import { Calculator, Check, Copy, Download, Eye, EyeOff, FilePlus2, Layers, Lock, Mail, MessageCircle, Plus, Send, ShoppingCart, Trash2, Wand2, Scale } from 'lucide-react'
 import {
   Accion,
   Aviso,
@@ -33,6 +33,9 @@ import {
   interpretarTexto,
   crearMaterial,
   actualizarMaterial,
+  anularConsulta,
+  cambiarNroDePedido,
+  reactivarConsulta,
   cambiarTipoDeConsulta,
   guardarNotaInterna,
   nuevaRevision,
@@ -426,6 +429,13 @@ export default function ConsultaEditor() {
     lo que se estaba haciendo. Uno nuevo arranca por el encabezado.
   */
   const [paso, setPaso] = useState<Paso>(pasoAlGuardar ?? 'encabezado')
+  /*
+    Una copia a otra empresa abre en el encabezado, no en las líneas (cliente,
+    16-12-2026): abriendo en las líneas se olvidaban de cambiar el
+    destinatario, el N° de pedido y el medio. Sigue así hasta que se carga lo
+    que pidió esta empresa.
+  */
+  const copiaSinRevisar = Boolean(existente?.copiada_de) && !existente?.solicitud && !emitida
   const barraDePasos = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -439,7 +449,7 @@ export default function ConsultaEditor() {
       return
     }
 
-    setPaso((existente.lineas?.length ?? 0) > 0 ? 'lineas' : 'encabezado')
+    setPaso((existente.lineas?.length ?? 0) > 0 && !copiaSinRevisar ? 'lineas' : 'encabezado')
   }, [existente?.id])
 
   // Al abrir una cotización existente hay que traer la ficha completa de su
@@ -1022,6 +1032,71 @@ export default function ConsultaEditor() {
    * selector de arriba queda bloqueado al emitir; esto lo cambia sin rehacerla.
    */
   const [cambiandoTipo, setCambiandoTipo] = useState(false)
+  // El N° de pedido de una emitida se corrige sin revisión: null es que no se está editando.
+  const [nroPedido, setNroPedido] = useState<string | null>(null)
+  const [guardandoNro, setGuardandoNro] = useState(false)
+
+  async function guardarNroDePedido() {
+    if (nroPedido === null) return
+
+    setGuardandoNro(true)
+    setError(null)
+
+    try {
+      await cambiarNroDePedido(Number(consultaId), nroPedido)
+      setNroPedido(null)
+      recargar()
+      setAviso('Listo: el N° de pedido quedó corregido, sin revisión nueva.')
+    } catch (err) {
+      setError(mensajeDeError(err))
+    } finally {
+      setGuardandoNro(false)
+    }
+  }
+
+  // Anular una emitida que salió mal: null es que no se está anulando.
+  const [motivoAnular, setMotivoAnular] = useState<string | null>(null)
+  const [anulando, setAnulando] = useState(false)
+
+  async function anular() {
+    if (motivoAnular === null) return
+    if (!motivoAnular.trim()) {
+      setError('Escribí por qué se anula. Por ejemplo: salió con un error y se hizo la R1.')
+      return
+    }
+
+    setAnulando(true)
+    setError(null)
+
+    try {
+      await anularConsulta(Number(consultaId), motivoAnular.trim())
+      setMotivoAnular(null)
+      recargar()
+      setAviso('Listo: quedó anulada. Ya no sale en los listados ni en las búsquedas; en la ficha de la empresa sigue, marcada.')
+    } catch (err) {
+      setError(mensajeDeError(err))
+    } finally {
+      setAnulando(false)
+    }
+  }
+
+  async function reactivar() {
+    if (!window.confirm('¿La volvemos a mostrar en los listados y las búsquedas?')) return
+
+    setAnulando(true)
+    setError(null)
+
+    try {
+      await reactivarConsulta(Number(consultaId))
+      recargar()
+      setAviso('Listo: ya no está anulada.')
+    } catch (err) {
+      setError(mensajeDeError(err))
+    } finally {
+      setAnulando(false)
+    }
+  }
+
   async function corregirTipo(nuevo: 'Cotizacion' | 'Pedido') {
     const comoSe = (t: string) => (t === 'Pedido' ? 'pedido' : 'cotización')
     if (!window.confirm(`Esta ${comoSe(tipo)} va a pasar a ${comoSe(nuevo)}. ¿Lo cambiamos?`)) return
@@ -1131,6 +1206,7 @@ export default function ConsultaEditor() {
         // amarillo abre con Diametro, Largo y Piezas en vez de una caja suelta.
         pedido_forma: esAlternativa ? null : (l.pedido_forma ?? null),
         pedido_dimensiones: esAlternativa ? null : l.dimensiones,
+        pedido_caracteristicas: !esAlternativa && l.igual_a_lo_pedido === false ? (l.caracteristicas ?? null) : null,
         /*
           Si la linea ya viene distinta, lo que pidio arranca con las medidas
           que se leyeron: salieron del pedido, asi que son las del cliente.
@@ -1399,6 +1475,29 @@ export default function ConsultaEditor() {
 
       {error && <Aviso tono="ambar">{error}</Aviso>}
 
+      {existente?.anulada && (
+        <Aviso tono="ambar">
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              <b>Anulada</b> el {fmtFecha(existente.anulada.el)}
+              {existente.anulada.por ? ` por ${existente.anulada.por}` : ''}
+              {existente.anulada.motivo ? `: ${existente.anulada.motivo}` : ''}. No sale en los listados ni en las
+              búsquedas; acá y en la ficha de la empresa sigue a la vista.
+            </span>
+            <Boton variante="texto" onClick={reactivar} disabled={anulando}>
+              Reactivar
+            </Boton>
+          </span>
+        </Aviso>
+      )}
+
+      {copiaSinRevisar && (
+        <Aviso tono="ambar">
+          Es una copia de la cotización de {existente?.copiada_de?.empresa ?? 'otra empresa'}. Revisá el destinatario
+          acá en el encabezado y, en «Lo que pidió», el medio y el N° de pedido de esta empresa.
+        </Aviso>
+      )}
+
       {/*
         Corregir el tipo de una emitida: al emitir, el selector de arriba queda
         bloqueado, así que si se eligió mal (Cotización donde iba Pedido, o al
@@ -1419,6 +1518,70 @@ export default function ConsultaEditor() {
               ? 'Cambiando…'
               : `Cambiar a ${tipo === 'Pedido' ? 'cotización' : 'pedido'}`}
           </button>
+          {/* El N° de pedido del cliente se corrige acá, sin revisión nueva (cliente, 16-12-2026). */}
+          <span className="ml-2 pl-1 text-slate-600">N° de pedido del cliente:</span>
+          {nroPedido === null ? (
+            <>
+              <b className="text-ink">{existente?.solicitud?.nro || 'sin cargar'}</b>
+              <button
+                type="button"
+                onClick={() => setNroPedido(existente?.solicitud?.nro ?? '')}
+                className="font-semibold text-brand-600 hover:underline"
+              >
+                Corregir
+              </button>
+            </>
+          ) : (
+            <>
+              <input
+                aria-label="N° de pedido del cliente"
+                autoFocus
+                maxLength={60}
+                value={nroPedido}
+                onChange={(e) => setNroPedido(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && guardarNroDePedido()}
+                className="h-7 w-44 rounded-[7px] border border-line-strong px-2 text-[12.5px] text-ink"
+              />
+              <Boton variante="primario" onClick={guardarNroDePedido} disabled={guardandoNro}>
+                {guardandoNro ? 'Guardando…' : 'Guardar'}
+              </Boton>
+              <Boton variante="texto" onClick={() => setNroPedido(null)}>
+                Cancelar
+              </Boton>
+              <span className="text-[11.5px] text-muted">No genera revisión: la hoja no cambia.</span>
+            </>
+          )}
+          {/* Anular la que salió mal (cliente, 16-12-2026): deja de listarse y buscarse. */}
+          {!existente?.anulada && existente?.estado !== 'Vendida' && motivoAnular === null && (
+            <Boton variante="texto" className="ml-auto" onClick={() => setMotivoAnular('')}>
+              Anular
+            </Boton>
+          )}
+          {motivoAnular !== null && (
+            <span className="flex w-full flex-wrap items-center gap-2 border-t border-line pt-2">
+              <span className="text-slate-600">¿Por qué se anula?</span>
+              <input
+                aria-label="Motivo de la anulación"
+                autoFocus
+                maxLength={500}
+                placeholder="Por ejemplo: salió con un error y se hizo la R1"
+                value={motivoAnular}
+                onChange={(e) => setMotivoAnular(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && anular()}
+                className="h-7 min-w-[260px] flex-1 rounded-[7px] border border-line-strong px-2 text-[12.5px] text-ink"
+              />
+              <Boton variante="primario" onClick={anular} disabled={anulando}>
+                {anulando ? 'Anulando…' : 'Anular'}
+              </Boton>
+              <Boton variante="texto" onClick={() => setMotivoAnular(null)}>
+                Cancelar
+              </Boton>
+              <span className="w-full text-[11.5px] text-muted">
+                No se borra: deja de salir en los listados y las búsquedas, y en la ficha de la empresa queda marcada
+                como anulada. Se puede reactivar.
+              </span>
+            </span>
+          )}
         </div>
       )}
 
@@ -1449,6 +1612,14 @@ export default function ConsultaEditor() {
             <Copy size={14} strokeWidth={2.2} />
             Copiar a otra empresa
             <span className="text-[10.5px] font-medium text-faint">· con o sin precios</span>
+          </Link>
+          {/* Compras: si no está en stock, se pide precio a los proveedores con los renglones de este borrador. */}
+          <Link
+            to={`/compras/pedidos?cotizacion=${consultaId}`}
+            className="inline-flex items-center gap-1.5 rounded-[9px] border border-line-strong bg-white px-3 py-1.5 text-[12.5px] font-semibold text-slate-700 transition-colors hover:bg-app"
+          >
+            <ShoppingCart size={14} strokeWidth={2.2} />
+            Pedir precio a proveedores
           </Link>
         </div>
       )}
@@ -2713,7 +2884,8 @@ function calcularImporte(l: LineaForm): number | null {
 
   if (l.unidad_factura_id && l.unidad_venta_id && l.unidad_factura_id !== l.unidad_venta_id) {
     const factor = Number(l.factor_conversion ?? 0)
-    const kilos = cant * factor
+    // Como el servidor: los kilos a facturar con 3 decimales.
+    const kilos = Math.round(cant * factor * 1000) / 1000
 
     if (l.precio_por_kilo) return Math.round(kilos * Number(l.precio_por_kilo) * 100) / 100
   }
@@ -3731,6 +3903,9 @@ function LineaFila({
         ...(linea.cantidad == null && linea.cantidad_pedida != null
           ? { cantidad: linea.cantidad_pedida, unidad_venta_id: linea.unidad_venta_id ?? linea.unidad_pedida_id }
           : {}),
+        ...(!linea.caracteristicas && linea.pedido_caracteristicas
+          ? { caracteristicas: linea.pedido_caracteristicas }
+          : {}),
       })
 
       return
@@ -3744,6 +3919,8 @@ function LineaFila({
       pedido_material: linea.pedido_material ?? material?.nombre ?? linea.material_nuevo ?? null,
       pedido_forma: linea.pedido_forma ?? forma?.nombre ?? null,
       pedido_dimensiones: linea.pedido_dimensiones ?? linea.dimensiones ?? null,
+      // Las características también: quedaban en blanco arriba (Roberto, 16-12-2026).
+      pedido_caracteristicas: linea.pedido_caracteristicas ?? linea.caracteristicas ?? null,
       // Las medidas arrancan en las que ya estaban cargadas: lo que leyó el
       // lector del pedido ES lo que pidió el cliente. Sólo hay que corregir
       // lo que se vaya a cotizar distinto.
@@ -4247,7 +4424,7 @@ function LineaFila({
               }
             />
             <Texto
-              etiqueta={`Precio por ${codigo(linea.unidad_factura_id).toLowerCase() || 'kilo'}`}
+              etiqueta={`Precio por ${codigo(linea.unidad_factura_id).toLowerCase() || 'kilo'} (sin IVA)`}
               type="number"
               step="0.01"
               value={linea.precio_por_kilo ?? ''}
@@ -4258,7 +4435,7 @@ function LineaFila({
           </>
         ) : (
           <Texto
-            etiqueta="Precio unitario"
+            etiqueta="Precio unitario (sin IVA)"
             className="lg:col-span-2"
             type="number"
             step="0.01"

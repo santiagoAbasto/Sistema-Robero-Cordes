@@ -17,6 +17,7 @@ class ConsultaController extends Controller
         'copiadaDe.empresa', 'comprobantes',
         // Quien la emitio: sale en el aviso de "emitida como 2026-0001 R0".
         'emisor',
+        'anuladaPor:id,name',
     ];
 
     /**
@@ -161,7 +162,9 @@ class ConsultaController extends Controller
      */
     public function versiones(Consulta $consulta)
     {
+        // Una version anulada se sigue listando, marcada: si no, la familia queda con huecos.
         return $consulta->versiones()
+            ->withoutGlobalScope(Consulta::SIN_ANULADAS)
             ->with('emisor:id,name', 'usuario:id,name', 'lineas:id,consulta_id,importe,quitada,alternativa_de_id')
             ->get()
             ->map(fn (Consulta $v) => [
@@ -175,6 +178,7 @@ class ConsultaController extends Controller
                 'fecha' => $v->fecha?->toDateString(),
                 'total' => $v->total,
                 'estado' => $v->estado,
+                'anulada' => $v->anulada_el !== null,
             ]);
     }
 }

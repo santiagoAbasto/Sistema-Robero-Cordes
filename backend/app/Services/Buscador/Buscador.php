@@ -239,7 +239,7 @@ class Buscador
             ->join('consultas as c', 'c.id', '=', 'consulta_lineas.consulta_id')
             ->join('empresas as e', 'e.id', '=', 'c.empresa_id')
             // El join no conoce la papelera: lo de una cotización descartada no cuenta.
-            ->whereNull('c.deleted_at');
+            ->whereNull('c.deleted_at')->whereNull('c.anulada_el');
 
         $this->filtrosDeRenglon($q, $f, 'consulta_lineas');
         $this->filtrosDeConsulta($q, $f, 'c');
@@ -280,7 +280,7 @@ class Buscador
         $q = ConsultaComprobante::query()
             ->join('consultas as c', 'c.id', '=', 'consulta_comprobantes.consulta_id')
             ->join('empresas as e', 'e.id', '=', 'c.empresa_id')
-            ->whereNull('c.deleted_at');
+            ->whereNull('c.deleted_at')->whereNull('c.anulada_el');
 
         $this->filtrosDeComprobante($q, $f, 'consulta_comprobantes');
         $this->filtrosDeConsulta($q, $f, 'c');

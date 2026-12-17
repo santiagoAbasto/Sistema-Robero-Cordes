@@ -64,6 +64,36 @@ class Empresa extends Model
             ->orderBy('nombre');
     }
 
+    /**
+     * El mail de cada empresa: el del contacto principal primero, y dentro de
+     * él el medio marcado como principal. Uno por empresa, de una sola consulta.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, string> empresa_id => mail
+     */
+    public static function correosDe(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        return ContactoMedio::query()
+            ->join('contactos', 'contactos.id', '=', 'contacto_medios.contacto_id')
+            ->join('tipos_medio', 'tipos_medio.id', '=', 'contacto_medios.tipo_medio_id')
+            ->whereIn('contactos.empresa_id', $ids)
+            ->where('tipos_medio.nombre', 'Mail')
+            ->where('contactos.activo', true)
+            ->where('contacto_medios.activo', true)
+            ->where('contacto_medios.valor', 'like', '%@%')
+            ->orderByDesc('contactos.principal')
+            ->orderByDesc('contacto_medios.principal')
+            ->orderBy('contacto_medios.id')
+            ->get(['contactos.empresa_id', 'contacto_medios.valor'])
+            ->unique('empresa_id')
+            ->mapWithKeys(fn ($m) => [(int) $m->empresa_id => trim($m->valor)])
+            ->all();
+    }
+
     public function razonesSociales(): HasMany
     {
         return $this->hasMany(RazonSocial::class)->orderByDesc('habitual');

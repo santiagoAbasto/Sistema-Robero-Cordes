@@ -17,7 +17,10 @@ use App\Http\Controllers\EnviosController;
 use App\Http\Controllers\FormaController;
 use App\Http\Controllers\ListasController;
 use App\Http\Controllers\HistorialController;
+use App\Http\Controllers\OfertaProveedorController;
+use App\Http\Controllers\OrdenCompraController;
 use App\Http\Controllers\PdfController;
+use App\Http\Controllers\PedidoProveedorController;
 use App\Http\Controllers\PermisoController;
 use App\Http\Controllers\ReportesController;
 use App\Http\Controllers\ResumenController;
@@ -166,6 +169,11 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Antecedentes: el pedido ya leido vuelve con las cotizaciones mas parecidas.
     Route::post('/antecedentes/buscar', [AntecedenteController::class, 'buscar']);
+    // Elegir lineas de una o varias cotizaciones viejas y armar con ellas un borrador.
+    Route::post('/antecedentes/armar', [ConsultaEscrituraController::class, 'desdeAntecedentes']);
+
+    // Cómo viene leyendo los pedidos de los clientes y qué aprendió de lo que se corrigió a mano.
+    Route::get('/ia/aprendizaje', fn (\Illuminate\Http\Request $r, \App\Services\AprendizajeDePedidos $a) => $a->informe((int) $r->query('dias', 90)));
 
     /* --------------------------------------------------- seguimiento */
     // La campanita: lo que necesita atencion ahora.
@@ -208,6 +216,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/consultas/{consulta}/estado', [ConsultaEscrituraController::class, 'cambiarEstado']);
     // Corregir el tipo (Cotizacion <-> Pedido) de una ya emitida, sin rehacerla.
     Route::post('/consultas/{consulta}/tipo', [ConsultaEscrituraController::class, 'cambiarTipo']);
+    // El N° de pedido del cliente se corrige sin revision nueva.
+    Route::put('/consultas/{consulta}/nro-pedido', [ConsultaEscrituraController::class, 'cambiarNroDePedido']);
+    // Anular una emitida que salio mal: no se lista ni se busca, sigue en la ficha.
+    Route::post('/consultas/{consulta}/anular', [ConsultaEscrituraController::class, 'anular']);
+    Route::post('/consultas/{consulta}/reactivar', [ConsultaEscrituraController::class, 'reactivar']);
     // Pedido interno, remito, factura y tipo de cambio de una vendida.
     Route::put('/consultas/{consulta}/venta', [ConsultaEscrituraController::class, 'datosDeLaVenta']);
     Route::put('/consultas/{consulta}/nota', [ConsultaEscrituraController::class, 'cambiarNota']);
@@ -215,10 +228,42 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/consultas/{consulta}/comprobantes', [ConsultaEscrituraController::class, 'agregarComprobante']);
     Route::put('/consultas/{consulta}/comprobantes/{comprobante}', [ConsultaEscrituraController::class, 'editarComprobante']);
     Route::delete('/consultas/{consulta}/comprobantes/{comprobante}', [ConsultaEscrituraController::class, 'borrarComprobante']);
+    // El PDF de la factura, el remito o la nota, de la carpeta de red.
+    Route::get('/consultas/{consulta}/comprobantes/{comprobante}/pdf/{cual}', [ConsultaEscrituraController::class, 'pdfDeComprobante'])
+        ->whereIn('cual', ['emitido', 'escaneado']);
     Route::post('/consultas/{consulta}/observaciones', [ConsultaEscrituraController::class, 'agregarObservacion']);
     Route::delete('/observaciones/{observacion}', [ConsultaEscrituraController::class, 'borrarObservacion']);
     Route::put('/observaciones/{observacion}', [ConsultaEscrituraController::class, 'editarObservacion']);
     Route::post('/consultas/{consulta}/impresiones', [ConsultaEscrituraController::class, 'registrarImpresion']);
+
+    /* ---------------------------------------- compras: pedidos a proveedores */
+    // RFQ: se le pide precio a un proveedor por una lista de materiales.
+    Route::get('/pedidos-proveedor', [PedidoProveedorController::class, 'index']);
+    Route::post('/pedidos-proveedor', [PedidoProveedorController::class, 'store']);
+    // Antes que /{pedidoProveedor}: si no, "varios" y "proveedores" entran como un id.
+    Route::post('/pedidos-proveedor/varios', [PedidoProveedorController::class, 'varios']);
+    Route::get('/pedidos-proveedor/proveedores', [PedidoProveedorController::class, 'proveedores']);
+    Route::get('/pedidos-proveedor/{pedidoProveedor}', [PedidoProveedorController::class, 'show']);
+    Route::post('/pedidos-proveedor/{pedidoProveedor}/enviar', [PedidoProveedorController::class, 'enviar']);
+    Route::post('/pedidos-proveedor/{pedidoProveedor}/leer-respuesta', [PedidoProveedorController::class, 'leerRespuesta']);
+    Route::put('/pedidos-proveedor/{pedidoProveedor}/estado', [PedidoProveedorController::class, 'estado']);
+    // Ofertas: lo que el proveedor responde al pedido, con precio por renglón.
+    Route::get('/ofertas-proveedor', [OfertaProveedorController::class, 'index']);
+    // Comparador por cotización: va antes de /{ofertaProveedor} para que no lo capture como id.
+    Route::get('/ofertas-proveedor/comparador', [OfertaProveedorController::class, 'comparador']);
+    Route::get('/ofertas-proveedor/costeo', [OfertaProveedorController::class, 'costeo']);
+    Route::post('/ofertas-proveedor/costeo/planilla', [OfertaProveedorController::class, 'subirPlantillaDeCosteo']);
+    Route::post('/ofertas-proveedor', [OfertaProveedorController::class, 'store']);
+    Route::get('/ofertas-proveedor/{ofertaProveedor}', [OfertaProveedorController::class, 'show']);
+    Route::get('/ofertas-proveedor/{ofertaProveedor}/archivo', [OfertaProveedorController::class, 'archivo']);
+    // Órdenes de compra: se emiten a partir de una oferta elegida.
+    Route::get('/ordenes-compra', [OrdenCompraController::class, 'index']);
+    Route::post('/ordenes-compra', [OrdenCompraController::class, 'store']);
+    // Lo elegido ítem por ítem en el comparador: una OC por proveedor.
+    Route::post('/ordenes-compra/desde-comparador', [OrdenCompraController::class, 'desdeComparador']);
+    Route::get('/ordenes-compra/{ordenCompra}', [OrdenCompraController::class, 'show']);
+    Route::put('/ordenes-compra/{ordenCompra}/estado', [OrdenCompraController::class, 'estado']);
+    Route::put('/ordenes-compra/{ordenCompra}/origen', [OrdenCompraController::class, 'origen']);
 
     // Quien ve que
     // Alta, baja y modificacion de usuarios. Solo administradores.

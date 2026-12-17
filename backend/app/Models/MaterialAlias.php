@@ -11,6 +11,9 @@ class MaterialAlias extends Model
 
     protected $guarded = [];
 
+    // aprendido: lo agregó solo la lectura de pedidos, a partir de una corrección (ver AprendizajeDePedidos).
+    protected $casts = ['aprendido' => 'boolean'];
+
     public function material(): BelongsTo
     {
         return $this->belongsTo(Material::class);

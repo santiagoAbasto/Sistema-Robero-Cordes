@@ -67,6 +67,7 @@ export const NAVIGATION: NavNode[] = [
     label: 'Compras',
     icon: ShoppingCart,
     children: [
+      { key: 'rfq', label: 'Pedidos a proveedores', to: '/compras/pedidos' },
       { key: 'ordenes', label: 'Órdenes de compra', to: '/compras/ordenes' },
       { key: 'seguimiento', label: 'Seguimiento OC', to: '/compras/seguimiento' },
       { key: 'pagar', label: 'A pagar', to: '/compras/pagar' },
@@ -160,7 +161,7 @@ export const NAVIGATION: NavNode[] = [
         key: 'config_ia',
         label: 'Lectura con IA',
         to: '/config/ia',
-        ayuda: 'La inteligencia artificial que lee pedidos e imágenes',
+        ayuda: 'Cómo viene leyendo los pedidos y qué aprendió de lo corregido a mano',
       },
       {
         key: 'migracion',
@@ -178,6 +179,41 @@ export const NAVIGATION: NavNode[] = [
     ],
   },
 ]
+
+/** Las que ya están hechas: el resto sigue mostrando el placeholder. */
+export const HECHAS = [
+  '/antecedentes',
+  '/buscador',
+  '/compras/facturas',
+  '/compras/ordenes',
+  '/compras/pedidos',
+  '/cotizaciones/buscar',
+  '/cotizaciones/clientes',
+  '/config/antes-y-ahora',
+  '/config/condiciones',
+  '/config/condiciones-de-la-ficha',
+  '/config/envios',
+  '/config/formas',
+  '/config/ia',
+  '/config/listas',
+  '/config/migracion',
+  '/config/usuarios',
+  '/cotizaciones/seguimiento',
+  '/dashboard',
+  '/empresas',
+  '/empresas/nueva',
+  '/imprimir',
+  '/reportes',
+]
+
+/**
+ * En local (npm run dev) lo que está en construcción se ve en gris y no se
+ * puede abrir: muestra todo el alcance sin entrar a pantallas vacías. En la VM
+ * (build de producción) sigue como siempre, con la página "en construcción".
+ */
+export function bloqueada(to: string | undefined): boolean {
+  return import.meta.env.DEV && !!to && !HECHAS.includes(to)
+}
 
 /** Flattened list of every routable leaf, used to register routes. */
 export const NAV_ROUTES: { to: string; label: string; parent?: string; ayuda?: string }[] = NAVIGATION.flatMap(

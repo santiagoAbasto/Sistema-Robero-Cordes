@@ -5,7 +5,7 @@ import AppShell from './layouts/AppShell'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Placeholder from './pages/Placeholder'
-import { NAV_ROUTES } from './data/navigation'
+import { HECHAS, NAV_ROUTES, bloqueada } from './data/navigation'
 
 // Módulo 1 — Índice Telefónico
 import IndiceMenu from './pages/indice/IndiceMenu'
@@ -29,8 +29,15 @@ import AntesYAhora from './pages/indice/AntesYAhora'
 import Seguimiento from './pages/indice/Seguimiento'
 import Reportes from './pages/reportes/Reportes'
 import EnvioDeCotizaciones from './pages/indice/EnvioDeCotizaciones'
+import LecturaConIA from './pages/indice/LecturaConIA'
 import Buscador from './pages/buscador/Buscador'
 import Antecedentes from './pages/antecedentes/Antecedentes'
+import PedidosProveedor from './pages/compras/PedidosProveedor'
+import PedidoProveedor from './pages/compras/PedidoProveedor'
+import OfertaProveedor from './pages/compras/OfertaProveedor'
+import Comparador from './pages/compras/Comparador'
+import OrdenesCompra from './pages/compras/OrdenesCompra'
+import OrdenCompra from './pages/compras/OrdenCompra'
 import RedirigirAlBuscador, {
   DESDE_BUSCADOR_IA,
   DESDE_BUSCAR_MATERIAL,
@@ -40,29 +47,6 @@ import RedirigirAlBuscador, {
   DESDE_FACTURAS_Y_REMITOS,
   DESDE_EMPRESAS_POR_CONDICION,
 } from './pages/buscador/Redirigir'
-
-/** Las que ya están hechas: el resto sigue mostrando el placeholder. */
-const HECHAS = [
-  '/antecedentes',
-  '/buscador',
-  '/compras/facturas',
-  '/cotizaciones/buscar',
-  '/cotizaciones/clientes',
-  '/config/antes-y-ahora',
-  '/config/condiciones',
-  '/config/condiciones-de-la-ficha',
-  '/config/envios',
-  '/config/formas',
-  '/config/listas',
-  '/config/migracion',
-  '/config/usuarios',
-  '/cotizaciones/seguimiento',
-  '/dashboard',
-  '/empresas',
-  '/empresas/nueva',
-  '/imprimir',
-  '/reportes',
-]
 
 export default function App() {
   return (
@@ -112,12 +96,22 @@ export default function App() {
               <Route path="/config/condiciones" element={<CondicionesHabituales />} />
               <Route path="/config/condiciones-de-la-ficha" element={<CatalogoDeCondiciones />} />
               <Route path="/config/envios" element={<EnvioDeCotizaciones />} />
+              <Route path="/config/ia" element={<LecturaConIA />} />
               <Route path="/config/migracion" element={<DatosDelSistemaAnterior />} />
               <Route path="/cotizaciones/seguimiento" element={<Seguimiento />} />
+
+              {/* Compras · pedidos de cotización a proveedores (RFQ) */}
+              <Route path="/compras/pedidos" element={<PedidosProveedor />} />
+              <Route path="/compras/pedidos/:id" element={<PedidoProveedor />} />
+              <Route path="/compras/ofertas/:id" element={<OfertaProveedor />} />
+              <Route path="/compras/comparador/:consultaId" element={<Comparador />} />
+              <Route path="/compras/ordenes" element={<OrdenesCompra />} />
+              <Route path="/compras/ordenes/:id" element={<OrdenCompra />} />
               <Route path="/reportes" element={<Reportes />} />
               <Route path="/config/antes-y-ahora" element={<AntesYAhora />} />
 
-              {NAV_ROUTES.filter((r) => !HECHAS.includes(r.to)).map((r) => (
+              {/* En local las bloqueadas no se registran: su dirección cae al Dashboard. */}
+              {NAV_ROUTES.filter((r) => !HECHAS.includes(r.to) && !bloqueada(r.to)).map((r) => (
                 <Route key={r.to} path={r.to} element={<Placeholder />} />
               ))}
             </Route>

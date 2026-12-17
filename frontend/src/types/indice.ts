@@ -11,6 +11,7 @@ export type EstadoConsulta =
   | 'Vendida'
   | 'Cerrada por declinacion'
   | 'Vencida por tiempo'
+  | 'O/C rechazada'
 
 export interface Medio {
   id: number
@@ -288,6 +289,8 @@ export interface Consulta {
   texto: string | null
   solicitud: { via: string | null; nro: string | null; fecha: string | null; texto: string | null } | null
   copiada_de?: { id: number; empresa: string | null; fecha: string | null } | null
+  /** Anulada: no se lista ni se busca; en la ficha sale marcada. */
+  anulada?: { el: string; por: string | null; motivo: string | null } | null
   total: number
   /** Sólo cuando hay líneas que se facturan por peso. */
   total_kilos: number | null
@@ -437,6 +440,8 @@ export interface Comprobante {
   nota: string | null
   /** Lo que dice el comprobante, en la moneda de la cotización. Sin cargar: null. */
   importe: number | null
+  /** Los PDF que hay en la carpeta de red: 'emitido' y, de un remito, 'escaneado'. */
+  pdfs?: ('emitido' | 'escaneado')[]
 }
 
 export interface Catalogos {

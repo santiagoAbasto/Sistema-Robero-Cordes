@@ -49,11 +49,11 @@ class EstadoYSeguimientoTest extends TestCase
         return $this->postJson("/api/consultas/{$this->consulta->id}/estado", $datos);
     }
 
-    /** Los dos finales dicen por que se llego a ellos. */
-    public function test_los_estados_de_cierre_son_dos_y_estan_en_el_catalogo(): void
+    /** Los finales dicen por que se llego a ellos. La O/C rechazada se sumo el 16-12-2026. */
+    public function test_los_estados_de_cierre_estan_en_el_catalogo(): void
     {
         $this->assertSame(
-            ['Cerrada por declinacion', 'Vencida por tiempo'],
+            ['Cerrada por declinacion', 'Vencida por tiempo', 'O/C rechazada'],
             Consulta::ESTADOS_DE_CIERRE,
         );
 

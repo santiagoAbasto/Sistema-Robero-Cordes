@@ -159,8 +159,8 @@ final class Conocimiento
         return Cache::remember('cordes.inventario', 300, function () {
             $empresas = Empresa::query()->count();
             $activas = Empresa::query()->where('activa', true)->count();
-            $porTipo = DB::table('consultas')->whereNull('deleted_at')->selectRaw('tipo, count(*) n')->groupBy('tipo')->pluck('n', 'tipo');
-            $fechas = DB::table('consultas')->whereNull('deleted_at')->where('tipo', 'Cotizacion')->selectRaw('min(fecha) d, max(fecha) h')->first();
+            $porTipo = DB::table('consultas')->whereNull('deleted_at')->whereNull('anulada_el')->selectRaw('tipo, count(*) n')->groupBy('tipo')->pluck('n', 'tipo');
+            $fechas = DB::table('consultas')->whereNull('deleted_at')->whereNull('anulada_el')->where('tipo', 'Cotizacion')->selectRaw('min(fecha) d, max(fecha) h')->first();
             $renglones = DB::table('consulta_lineas')->count();
             $materiales = Material::query()->where('activo', true)->count();
             $conDensidad = Material::query()->where('activo', true)->where('densidad', '>', 0)->count();

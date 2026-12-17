@@ -135,6 +135,8 @@ class BuscadorDeAntecedentes
     private function historicasParecidas(array $pedido, ?int $excluirConsulta): Collection
     {
         $q = ConsultaLinea::query()
+            // Solo de cotizaciones vigentes: ni borradas ni anuladas.
+            ->whereHas('consulta')
             ->where('material_id', $pedido['material_id'])
             ->where('forma_id', $pedido['forma_id'])
             ->where('quitada', false)
@@ -223,6 +225,7 @@ class BuscadorDeAntecedentes
 
         $lineas = collect($r['linea'])->map(fn (ConsultaLinea $l, int $i) => [
             'indice_pedido' => $i,
+            'id' => $l->id,
             'material' => $l->material?->nombre,
             'forma' => $l->forma?->nombre,
             'medidas' => $this->medidasTexto($l),
