@@ -84,7 +84,8 @@ class LectorDeSolicitud
         '/^(?:PRODUCTO|DESCRIPCION|DETALLE|ARTICULO)$/' => 'descripcion',
         '/^(?:UNID|UNIDAD|UM)$/' => 'unidad',
         '/^(?:CANT|CANTIDAD|QTY|PIEZAS|PZAS)$/' => 'cantidad',
-        '/^(?:ITEM|POS|POSICION|NRO|N)$/' => 'item',
+        // El código de artículo del cliente es su número de ítem, no una cantidad (pedido del 21-12-2026).
+        '/^(?:ITEM|POS|POSICION|NRO|N|CODIGO|COD)$/' => 'item',
     ];
 
     /**
@@ -416,6 +417,9 @@ class LectorDeSolicitud
      */
     private function fichasDeTabla(string $texto): array
     {
+        // El título partido al copiar, "TOTAL" y abajo "(metros)": la unidad vuelve a su título.
+        $texto = preg_replace('/\R[ \t]*(\((?:MM|CM|MTS?|METROS?|M)\))[ \t]*(?=\R|$)/iu', ' $1', $texto) ?? $texto;
+
         $renglones = array_values(array_filter(
             array_map('trim', preg_split('/\R/u', $texto) ?: []),
             fn ($r) => $r !== '',
@@ -619,6 +623,11 @@ class LectorDeSolicitud
             [$titulo, $unidad] = [$m[1], $m[2]];
         }
 
+        // "TOTAL (metros)": con su unidad, el total es lo que se pide (pedido del 21-12-2026).
+        if ($titulo === 'TOTAL' && $unidad !== null) {
+            return ['cantidad', $unidad];
+        }
+
         foreach (self::TITULOS as $patron => $clave) {
             if (preg_match($patron, $titulo)) {
                 return [$clave, $unidad];
@@ -711,6 +720,12 @@ class LectorDeSolicitud
             [$clave, $unidad] = $titulo;
 
             if (! in_array($clave, self::MEDIDAS_DE_TABLA, true)) {
+                // "Cantidad (metros)" y "23" son 23 metros: la unidad del título, en metros.
+                if ($clave === 'cantidad' && in_array($unidad, ['M', 'MT', 'MTS', 'METRO', 'METROS'], true)
+                    && preg_match('/^\d+(?:[.,]\d+)?$/', $valor)) {
+                    $valor .= ' MTS';
+                }
+
                 $ficha[$clave] = $valor;
 
                 continue;
