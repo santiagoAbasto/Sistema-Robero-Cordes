@@ -4179,7 +4179,7 @@ function LineaFila({
                 <Texto
                   etiqueta="Cantidad"
                   type="number"
-                  step="0.01"
+                  step="any"
                   value={linea.cantidad_pedida ?? ''}
                   onChange={(e) =>
                     onCambio({ cantidad_pedida: e.target.value ? Number(e.target.value) : null })
