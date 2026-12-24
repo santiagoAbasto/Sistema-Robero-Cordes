@@ -121,4 +121,47 @@ class AprendeFormaYUnidadTest extends TestCase
         $this->assertSame($planchuela, $this->leer('4 soleras inconel 625 5 x 40 x 2000')['forma_id']);
         $this->assertSame('BARRA REDONDA', Forma::find($this->leer('1 BARRA INCONEL 625 Ø 30')['forma_id'])->nombre);
     }
+
+    /**
+     * Como en la pantalla: se pega el pedido entero, la línea se guarda con la descripción
+     * rearmada ("Acero ... PLANCHUELA") y el pedido queda en "Lo que mandó el cliente".
+     * Se empareja por lugar; si sobran o faltan líneas, no se aprende (pedido del 23-12-2026).
+     */
+    public function test_aprende_de_la_cotizacion_guardada_desde_la_pantalla(): void
+    {
+        // La forma la ubica la IA en el renglón; la unidad no la necesita.
+        config(['services.openai.key' => 'clave-de-prueba', 'services.openai.url' => 'https://ia.test/v1']);
+        Http::fake(['ia.test/*' => Http::response(['choices' => [['message' => ['content' => '{"texto": "SOLERA"}']]]])]);
+        $un = $this->id(Unidad::class, 'codigo', 'UN');
+        $lb = $this->id(Unidad::class, 'codigo', 'LB');
+        $planchuela = $this->id(Forma::class, 'nombre', 'PLANCHUELA');
+        $inconel = $this->id(Material::class, 'nombre', 'INCONEL 625');
+        $texto = "Hola, cotizame:\n3 UN SOLERA INCONEL 625 5 X 40 X 2000 MM\n20 LIBRAS INCONEL 625 BARRA Ø 50";
+        $guardar = function (array $lineas) use ($texto, $inconel) {
+            LecturaDePedido::create(['usuario_id' => $this->user->id, 'texto' => $texto, 'lineas' => [
+                ['descripcion' => '3 UN SOLERA INCONEL 625 5 X 40 X 2000 MM', 'material_id' => $inconel, 'forma_id' => null, 'cantidad' => 3],
+                ['descripcion' => '20 LIBRAS INCONEL 625 BARRA Ø 50', 'material_id' => $inconel, 'cantidad' => 20, 'unidad_venta_id' => $this->id(Unidad::class, 'codigo', 'UN')],
+            ]])->forceFill(['created_at' => now()->subHours(2)])->save();
+            $consulta = Empresa::create(['nombre' => 'Cliente Ejemplo SA'])->consultas()->create([
+                'tipo' => 'Cotizacion', 'fecha' => now()->toDateString(), 'usuario_id' => $this->user->id, 'solicitud_texto' => $texto,
+            ]);
+            foreach ($lineas as $i => $linea) {
+                $consulta->lineas()->create(['orden' => $i + 1, ...$linea]);
+            }
+        };
+
+        // Agregaron una tercera línea: el lugar ya no dice cuál es cuál.
+        $guardar([
+            ['descripcion' => 'INCONEL 625 PLANCHUELA', 'material_id' => $inconel, 'forma_id' => $planchuela, 'cantidad' => 3, 'unidad_venta_id' => $un],
+            ['descripcion' => 'INCONEL 625 BARRA', 'material_id' => $inconel, 'cantidad' => 20, 'unidad_venta_id' => $lb],
+            ['descripcion' => 'Agregada a mano', 'cantidad' => 1, 'unidad_venta_id' => $un],
+        ]);
+        $this->assertSame([], app(AprendizajeDePedidos::class)->revisar()['alias']);
+
+        $guardar([
+            ['descripcion' => 'INCONEL 625 PLANCHUELA', 'material_id' => $inconel, 'forma_id' => $planchuela, 'cantidad' => 3, 'unidad_venta_id' => $un],
+            ['descripcion' => 'INCONEL 625 BARRA', 'material_id' => $inconel, 'cantidad' => 20, 'unidad_venta_id' => $lb],
+        ]);
+        $this->assertSame(['SOLERA → PLANCHUELA', 'LIBRAS → LB'], app(AprendizajeDePedidos::class)->revisar()['alias']);
+    }
 }

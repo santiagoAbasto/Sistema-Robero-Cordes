@@ -90,8 +90,9 @@ class AprendizajeDePedidos
             $comparadas = [];
             $consultaId = null;
 
-            foreach ($lectura->lineas as $propuesta) {
-                $final = $this->lineaGuardada($lectura, (string) ($propuesta['descripcion'] ?? ''));
+            foreach ($lectura->lineas as $posicion => $propuesta) {
+                $final = $this->lineaGuardada($lectura, (string) ($propuesta['descripcion'] ?? ''))
+                    ?? $this->lineaEnSuLugar($lectura, (int) $posicion);
                 if (! $final) {
                     continue;
                 }
@@ -215,6 +216,32 @@ class AprendizajeDePedidos
             ->first();
     }
 
+    /**
+     * La pantalla guarda la descripción rearmada ("Acero AISI 304 PLANCHUELA"), no el renglón
+     * que se pegó: se busca la cotización que guardó ese mismo pedido y la línea en el mismo lugar.
+     * Si agregaron o sacaron líneas, el lugar ya no dice cuál es cuál: ante la duda, no se aprende.
+     */
+    private function lineaEnSuLugar(LecturaDePedido $lectura, int $posicion): ?ConsultaLinea
+    {
+        $texto = preg_replace('/\s+/u', ' ', trim((string) $lectura->texto));
+        if ($texto === '') {
+            return null;
+        }
+
+        $lineas = ConsultaLinea::with('consulta:id,solicitud_texto')
+            ->whereNull('alternativa_de_id')
+            ->whereBetween('created_at', [$lectura->created_at, $lectura->created_at->copy()->addDays(self::DIAS_PARA_GUARDAR)])
+            ->whereHas('consulta', fn ($c) => $c->whereNotNull('solicitud_texto')
+                ->when($lectura->usuario_id, fn ($q, $u) => $q->where('usuario_id', $u)))
+            ->orderBy('consulta_id')->orderBy('orden')->orderBy('id')
+            ->get()
+            ->filter(fn ($l) => preg_replace('/\s+/u', ' ', trim((string) $l->consulta?->solicitud_texto)) === $texto)
+            ->groupBy('consulta_id')
+            ->first(fn ($deUna) => $deUna->count() === count($lectura->lineas));
+
+        return $lineas?->values()->get($posicion);
+    }
+
     /** @return list<string> los campos que la persona tuvo que cambiar */
     private function camposCorregidos(array $propuesta, ConsultaLinea $final): array
     {
@@ -228,7 +255,8 @@ class AprendizajeDePedidos
             $b = $final->{$campo};
             $igual = str_ends_with($campo, '_id')
                 ? (int) $a === (int) $b
-                : ($a === null && $b === null) || ($a !== null && $b !== null && abs((float) $a - (float) $b) < 0.01);
+                // Una medida que no se leyó se guarda en 0: vacío y 0 son lo mismo, no una corrección.
+                : abs((float) ($a ?? 0) - (float) ($b ?? 0)) < 0.01;
             if (! $igual) {
                 $mal[] = $campo;
             }
