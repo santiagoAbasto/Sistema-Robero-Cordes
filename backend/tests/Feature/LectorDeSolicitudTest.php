@@ -748,6 +748,17 @@ class LectorDeSolicitudTest extends TestCase
         $this->assertSame([2.0, 5.0, null, 7.0], array_map(fn ($l) => $l['cantidad'] === null ? null : (float) $l['cantidad'], $lineas));
     }
 
+    /** Solo algunos ítems (3, 4, 9): el número es el ítem cuando el renglón dice cuántas (28-12). */
+    public function test_algunos_items_de_la_lista_con_la_cantidad_escrita(): void
+    {
+        $lineas = $this->lector->interpretar("Cotizar:\n3 Reducción concéntrica INCONEL 625 6\" x 5\", Sch 10S. 2 unidades\n"
+            ."4 Brida WN RF INCONEL 600 6\", Class 300. 3 unidades\n9 4 unid AISI 304 13mm x 1m x 2m\n5 Barra redonda Titanio Ø 12 mm")['lineas'];
+
+        $this->assertSame(['3', '4', '9', null], array_map(fn ($l) => $l['item_cliente'] ?? null, $lineas));
+        // Sin la cantidad escrita, el número del comienzo sigue siendo la cantidad.
+        $this->assertSame([2.0, 3.0, 4.0, 5.0], array_map(fn ($l) => (float) $l['cantidad'], $lineas));
+    }
+
     /** «1 barra», «2 barras», «3 barras»: ahí el número sí es la cantidad. */
     public function test_una_lista_de_cantidades_no_se_toma_por_items(): void
     {
