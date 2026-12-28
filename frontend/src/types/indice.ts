@@ -538,6 +538,10 @@ export interface LineaInterpretada {
   espesor_mm: number | null
   ancho_mm: number | null
   largo_mm: number | null
+  /** El caño de la tabla («5" SCH 10S»), y la salida de una reducción, cuando el lector los supo. */
+  cano_id?: number | null
+  diametro2_mm?: number | null
+  espesor2_mm?: number | null
   /** Los extremos del rango, cuando la barra o el caño vienen de largo variable. */
   largo_min_mm: number | null
   largo_max_mm: number | null

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\CanoEstandar;
 use App\Models\Forma;
 use App\Models\Material;
 use App\Models\MaterialAlias;
@@ -385,11 +386,13 @@ class LectorDeSolicitudTest extends TestCase
      * Con tres numeros y sin forma, no se adivina.
      *
      * Cual de los tres es el espesor depende de la forma, y del espesor sale
-     * el peso. Queda el texto entero a la vista para completarlo a mano.
+     * el peso. Queda el texto entero a la vista para completarlo a mano. Con
+     * una fina y dos grandes sí se sabe: es una chapa (ver
+     * test_tres_medidas_una_fina_y_dos_grandes_es_una_chapa).
      */
     public function test_con_tres_numeros_y_sin_forma_no_adivina(): void
     {
-        $linea = $this->leer('2 un titanio gr2 vayaunoasaber de 2 x 1000 x 2000 mm');
+        $linea = $this->leer('2 un titanio gr2 vayaunoasaber de 20 x 40 x 100 mm');
 
         $this->assertNotNull($linea);
         $this->assertNull($linea['diametro_mm']);
@@ -402,8 +405,8 @@ class LectorDeSolicitudTest extends TestCase
     /**
      * Los caños se guardan como los escriben: en pulgadas y con schedule.
      *
-     * Pasarlos a milimetros es otra cosa; asi los pide el cliente y asi los
-     * busca el proveedor.
+     * Asi los pide el cliente y asi los busca el proveedor. El diámetro sale
+     * de la tabla de caños: 4" es 114,3 mm de exterior, no 4 x 25,4.
      */
     public function test_el_cano_conserva_la_medida_comercial(): void
     {
@@ -412,7 +415,7 @@ class LectorDeSolicitudTest extends TestCase
         $this->assertNotNull($linea);
         $this->assertSame('CAÑO', $linea['forma']);
         $this->assertStringContainsString('SCH 40', $linea['dimensiones']);
-        $this->assertNull($linea['diametro_mm'], 'una pulgada no es un milimetro');
+        $this->assertEquals(114.3, $linea['diametro_mm'], 'el exterior de la tabla, no 4 x 25,4');
     }
 
     /**
@@ -720,7 +723,7 @@ class LectorDeSolicitudTest extends TestCase
         $l = $this->leer('2 caños 1.5" SCH40S x 3340mm');
 
         $this->assertEqualsWithDelta(3340, $l['largo_mm'], 0.01);
-        $this->assertNull($l['espesor_mm'], 'sin "pared" escrito, no se inventa espesor');
+        $this->assertEquals(3.68, $l['espesor_mm'], 'la pared del SCH40S de 1 1/2", de la tabla');
     }
 
     /** Un material marcado «NO USAR» en el nombre sigue activo en el catálogo, pero ningún lector lo propone. */
@@ -762,5 +765,88 @@ class LectorDeSolicitudTest extends TestCase
         $this->assertSame($barra, $this->leer('Titanio Ø 40 mm, 2 mtrs')['forma_id']);
         // Tres medidas no son una barra.
         $this->assertNotSame($barra, $this->leer('INCONEL 600 Ø 3 x 1000 x 2000')['forma_id']);
+    }
+
+    /**
+     * Un caño se pide por pulgada y schedule. El diámetro y la pared salen de
+     * la tabla de caños, y el caño queda elegido como en el editor. Antes
+     * «5" Sch 10S» entraba sin medidas y «Ø 60,30 mm SCH STD» sin la pared.
+     */
+    public function test_un_cano_en_pulgadas_toma_diametro_y_pared_de_la_tabla(): void
+    {
+        $cinco = $this->leer('Cañería sin costura Inconel 625, 5" Sch 10S, extremos biselados. 1 tramo de 3 m');
+        $this->assertSame('CAÑO', $cinco['forma']);
+        $this->assertEquals([141.3, 3.4, 3000], [$cinco['diametro_mm'], $cinco['espesor_mm'], $cinco['largo_mm']]);
+        $this->assertSame(CanoEstandar::where(['nombre' => '5"', 'schedule' => '10S'])->value('id'), $cinco['cano_id']);
+
+        $dos = $this->leer('Caño sin costura Inconel 625, diámetro exterior Ø 60,30 mm. SCH STD 1 tramo de 3 m');
+        $this->assertEquals([60.3, 3.91], [$dos['diametro_mm'], $dos['espesor_mm']]);
+        $this->assertSame(CanoEstandar::where(['nombre' => '2"', 'schedule' => 'STD'])->value('id'), $dos['cano_id']);
+
+        // Sin schedule se sabe el diámetro, no la pared.
+        $sinSch = $this->leer('2 caños de 1 1/2" x 6 m');
+        $this->assertEquals(48.3, $sinSch['diametro_mm']);
+        $this->assertNull($sinSch['espesor_mm']);
+        $this->assertArrayNotHasKey('cano_id', $sinSch);
+
+        // Una barra en pulgadas no es un caño: no se toma la tabla.
+        $this->assertArrayNotHasKey('cano_id', $this->leer('3 barras redondas Titanio 1" x 1000 mm'));
+    }
+
+    /** La reducción «6" × 5" Sch 10S»: entra un caño y sale otro, los dos de la tabla. */
+    public function test_una_reduccion_lee_la_entrada_y_la_salida(): void
+    {
+        Forma::where('nombre', 'REDUCCIÓN CONCENTRICA')->delete();
+        Forma::create(['nombre' => 'REDUCCIÓN CONCENTRICA', 'clave' => 'REDCON', 'activo' => true, 'usa_cano' => true, 'campos' => [
+            ['clave' => 'outer', 'label' => 'Diametro exterior de entrada'], ['clave' => 'wall', 'label' => 'Espesor de pared de entrada'],
+            ['clave' => 'outer2', 'label' => 'Diametro exterior de salida'], ['clave' => 'wall2', 'label' => 'Espesor de pared de salida'],
+        ]]);
+
+        $l = $this->leer('Reducción concéntrica Inconel 625, 6" × 5", Sch 10S, ASME B16.9. 2 unidades');
+
+        $this->assertSame('REDUCCIÓN CONCENTRICA', $l['forma']);
+        $this->assertEquals([168.3, 3.4, 141.3, 3.4], [$l['diametro_mm'], $l['espesor_mm'], $l['diametro2_mm'], $l['espesor2_mm']]);
+        $this->assertEquals(2, $l['cantidad']);
+    }
+
+    /** «Brida WN RF»: así se abrevia la brida welding neck. */
+    public function test_brida_wn_es_la_brida_welding_neck(): void
+    {
+        foreach (['BRIDA', 'BRIDA WELDING NECK', 'BRIDA SLIP ON'] as $nombre) {
+            Forma::firstOrCreate(['nombre' => $nombre], ['clave' => Forma::claveDesde($nombre), 'activo' => true]);
+        }
+
+        $this->assertSame('BRIDA WELDING NECK', $this->leer('Brida WN RF, Inconel 625, 6", Class 300. 2 unidades')['forma']);
+        $this->assertSame('BRIDA SLIP ON', $this->leer('4 bridas SO Inconel 625 2"')['forma']);
+        $this->assertSame('BRIDA', $this->leer('2 bridas Inconel 625 6"')['forma']);
+    }
+
+    /** «1 recorte de 1.000 × 1.000 mm»: uno, con ancho y largo; la chapa alternativa entre paréntesis no cuenta. */
+    public function test_un_recorte_de_chapa_es_una_pieza_con_sus_medidas(): void
+    {
+        $l = $this->leer('Chapa Inconel 600, espesor 4 mm, terminación 2B. 1 recorte de 1.000 × 1.000 mm (o chapa de 1.000 × 2.000 mm).');
+
+        $this->assertEquals([1, 'UN'], [$l['cantidad'], $l['unidad']]);
+        $this->assertEquals([4, 1000, 1000], [$l['espesor_mm'], $l['ancho_mm'], $l['largo_mm']]);
+    }
+
+    /** «Ø 12 mm 0,50 m»: lo que sigue en metros es el largo de la barra. */
+    public function test_una_barra_con_el_largo_en_metros_detras_del_diametro(): void
+    {
+        $l = $this->leer('Barra redonda maciza Titanio, Ø 12 mm 0,50 m');
+
+        $this->assertEquals([12, 500], [$l['diametro_mm'], $l['largo_mm']]);
+    }
+
+    /** «13mm x 1m x 2m» sin decir chapa: una medida fina y dos grandes es una chapa. */
+    public function test_tres_medidas_una_fina_y_dos_grandes_es_una_chapa(): void
+    {
+        $l = $this->leer('4 unid AISI 304 13mm x 1m x 2m');
+
+        $this->assertSame('CHAPA', $l['forma']);
+        $this->assertEquals([13, 1000, 2000], [$l['espesor_mm'], $l['ancho_mm'], $l['largo_mm']]);
+        // Tres medidas parecidas no se adivinan, y una fina y angosta es planchuela, no chapa.
+        $this->assertNull($this->leer('INCONEL 600 30 x 40 x 50 mm')['forma']);
+        $this->assertNull($this->leer('2 vayaunoasaber Inconel 625 3 x 50 x 1000')['forma']);
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\AliasAprendido;
+use App\Models\CanoEstandar;
 use App\Models\Forma;
 use App\Models\Material;
 use App\Models\MaterialAlias;
@@ -106,6 +107,12 @@ class LectorDeSolicitud
     private const MEDIDAS_DE_TABLA = ['diameter', 'interior', 'wall', 'width', 'side', 'length', 'medidas'];
 
     private EnlazadorDeLineas $buscadorDeMaterial;
+
+    /** @var \Illuminate\Support\Collection<int, CanoEstandar>|null la tabla de caños, cargada la primera vez */
+    private $canos = null;
+
+    /** «Brida WN RF»: como se abrevia cada brida; la forma tiene el nombre entero. */
+    private const BRIDAS = ['WN' => 'WELDING NECK', 'SO' => 'SLIP ON', 'SW' => 'SOCKET WELD', 'LJ' => 'LAP JOINT', 'BL' => 'CIEGA', 'BLIND' => 'CIEGA'];
 
     /**
      * Las filas que parecían de la tabla pero no cerraron con sus títulos. Se
@@ -921,6 +928,12 @@ class LectorDeSolicitud
             && ! preg_match('/\d\s*(?:MM)?\s*[xX×*]\s*\d+(?:[.,]\d+)?\s*(?:MM)?\s*[xX×*]\s*\d/iu', $renglon)) {
             $forma = $formas->firstWhere('nombre', 'BARRA REDONDA');
         }
+        // «AISI 309 13mm x 1m x 2m»: tres medidas, una fina y dos de medio metro o más, es una chapa (3 x 50 x 1000 es planchuela).
+        if ($forma === null && preg_match('/(\d+(?:[.,]\d+)?)\s*(MM|CM|MTS?|M)?\s*[xX×*]\s*(\d+(?:[.,]\d+)?)\s*(MM|CM|MTS?|M)?\s*[xX×*]\s*(\d+(?:[.,]\d+)?)\s*(MM|CM|MTS?|M)?(?![A-Z])/iu', $renglon, $t)) {
+            $mm = [$this->aMilimetros($t[1], $t[2] ?? ''), $this->aMilimetros($t[3], $t[4] ?? ''), $this->aMilimetros($t[5], $t[6] ?? '')];
+            sort($mm);
+            $forma = $mm[0] <= 50 && $mm[1] >= 500 ? $formas->firstWhere('nombre', 'CHAPA') : null;
+        }
         [$cantidad, $unidad] = $this->buscarCantidad($renglon, $unidades);
         // El rango de largo se lee antes y se saca del renglon: si no, en
         // "Ø 50 largo 2,80 - 3,20 m" el 2,80 entraba como largo, en milimetros.
@@ -996,6 +1009,8 @@ class LectorDeSolicitud
             'largo_mm' => $largoMin === null ? $medidas['largo_mm'] : null,
             'largo_min_mm' => $largoMin,
             'largo_max_mm' => $largoMax,
+            // El caño de la tabla y la salida de la reducción, cuando se supieron.
+            ...array_filter(['cano_id' => $medidas['cano_id'], 'diametro2_mm' => $medidas['diametro2_mm'], 'espesor2_mm' => $medidas['espesor2_mm']], fn ($v) => $v !== null),
             'cantidad' => $cantidad,
             'unidad_venta_id' => $unidad?->id,
             'unidad' => $unidad?->codigo,
@@ -1403,7 +1418,8 @@ class LectorDeSolicitud
 
     private function buscarForma(string $normalizado, string $renglon, $formas): ?Forma
     {
-        $conEspacios = $this->conEspacios($renglon);
+        $conEspacios = preg_replace_callback('/\b(BRIDAS?) ('.implode('|', array_keys(self::BRIDAS)).')\b/',
+            fn ($m) => $m[1].' '.self::BRIDAS[$m[2]], $this->conEspacios($renglon));
         $mejor = null;
         $puntaje = [-1, 0];
 
@@ -1505,7 +1521,7 @@ class LectorDeSolicitud
 
         // "sería 1 unidad XLPE-VitE Ø 90 x 1524mm": lo que se cuenta, en medio del renglon.
         if (! preg_match('/^\s*\d/u', $renglon)
-            && preg_match('/(?<![\d.,xX×Ø⌀\/])\b(\d+)\s+(?:UNIDADES|UNIDAD|UNID|UN|PIEZAS|PIEZA|PZAS|PZA)\b/iu', $renglon, $mu)) {
+            && preg_match('/(?<![\d.,xX×Ø⌀\/])\b(\d+)\s+(?:UNIDADES|UNIDAD|UNID|UN|PIEZAS|PIEZA|PZAS|PZA|RECORTES?)\b/iu', $renglon, $mu)) {
             return [(float) $mu[1], $unidades->firstWhere('codigo', 'UN')];
         }
 
@@ -1575,6 +1591,8 @@ class LectorDeSolicitud
         $medidas = [
             'texto' => null, 'diametro_mm' => null,
             'espesor_mm' => null, 'ancho_mm' => null, 'largo_mm' => null,
+            // De la tabla de caños: el elegido, y la salida de una reducción.
+            'cano_id' => null, 'diametro2_mm' => null, 'espesor2_mm' => null,
         ];
 
         /*
@@ -1596,8 +1614,9 @@ class LectorDeSolicitud
         $valPulg = '(?:\d+\s+\d+\s*\/\s*\d+|\d+\s*\/\s*\d+|'.$numero.')';
         // El diametro en mm entre parentesis no corta el schedule: «6" (168,3MM)
         // SCH40S» es un caño de 6" SCH40S, no uno de 6" sin schedule.
-        $pulgadas = '/(?:[Ø⌀]\s*|DIA\s*)?'.$valPulg.'\s*"\s*(?:\(\s*'.$numero.'\s*MM\s*\)\s*)?(?:SCH\.?\s*\d+\w*)?'
-            .'(?:\s*[xX]\s*'.$valPulg.'\s*"?\s*(?:SCH\.?\s*\d+\w*)?)?/iu';
+        $sch = 'SCH\.?\s*(?:\d+\w*|X{1,2}S|STD)';
+        $pulgadas = '/(?:[Ø⌀]\s*|DIA\s*)?('.$valPulg.')\s*"\s*(?:\(\s*'.$numero.'\s*MM\s*\)\s*)?(?:,?\s*('.$sch.'))?'
+            .'(?:\s*[xX×]\s*('.$valPulg.')\s*"?\s*(?:,?\s*('.$sch.'))?)?/iu';
 
         if (preg_match($pulgadas, $renglon, $m)) {
             $medidas['texto'] = trim($m[0]);
@@ -1634,6 +1653,17 @@ class LectorDeSolicitud
                 $medidas['largo_mm'] = $this->aMilimetros($l[1], $l[2]);
             }
 
+            // Un caño se pide por pulgada y schedule: el diámetro y la pared salen de la tabla.
+            if ($forma?->usa_cano) {
+                $schedule = $this->schedule($m[2] ?? '') ?? $this->schedule($renglon);
+                $this->ponerCano($medidas, $this->canoDeLaTabla($this->pulgadas($m[1]), null, $schedule), $schedule !== null);
+
+                if (($m[3] ?? '') !== '') {
+                    $salida = $this->schedule($m[4] ?? '') ?? $schedule;
+                    $this->ponerCano($medidas, $this->canoDeLaTabla($this->pulgadas($m[3]), null, $salida), $salida !== null, '2');
+                }
+            }
+
             return $medidas;
         }
 
@@ -1664,7 +1694,9 @@ class LectorDeSolicitud
         // "38.1 X 145 MM" · "2 X 1000 X 2000" · "DIA 65 X 145MM" · "Ø127mm x 25.4mm" · "Ø10mm x 3 metros"
         // "76 mm largo 970 mm": LARGO separa como la x. Y "70 mm y largo 75 mm"
         // tambien (Farca, 14-10): sin el "y" el largo se perdia.
-        $serie = '/(DIA\s*|Ø\s*)?'.$numero.$unidad.'(?:\s*(?:X|(?:Y\s+)?LARGO)\s*'.$numero.$unidad.'){1,2}/iu';
+        // La × separa medidas en una chapa («1.000 × 1.000 mm»); en «alambre trenzado 3 × 0.76mm» es hilos por diámetro.
+        $x = in_array('width', $forma?->ordenEnQueSeEscriben() ?: [], true) ? '(?:X|×)' : 'X';
+        $serie = '/(DIA\s*|Ø\s*)?'.$numero.$unidad.'(?:\s*(?:'.$x.'|(?:Y\s+)?LARGO)\s*'.$numero.$unidad.'){1,2}/iu';
 
         /*
           Las medidas con su nombre ("Diámetro 80mm - Largo 200mm"). Si el cliente
@@ -1686,7 +1718,7 @@ class LectorDeSolicitud
             $medidas['texto'] = trim($m[0]);
             $marcado = trim($m[1] ?? '') !== '';
 
-            foreach (preg_split('/\s*(?:X|(?:Y\s+)?LARGO)\s*/i', $m[0]) ?: [] as $pieza) {
+            foreach (preg_split('/\s*(?:'.$x.'|(?:Y\s+)?LARGO)\s*/iu', $m[0]) ?: [] as $pieza) {
                 if (preg_match('/('.$numero.')\s*(MM|CM|MTS?|METROS?|M)?/iu', $pieza, $q)) {
                     $numeros[] = $this->aMilimetros($q[1], $q[2] ?? '');
                 }
@@ -1706,6 +1738,12 @@ class LectorDeSolicitud
             $medidas['texto'] = trim($m[0]);
             $marcado = trim($m[1] ?? '') !== '';
             $numeros = [$this->aMilimetros($m[2], 'MM')];
+
+            // «Ø 12 mm 0,50 m»: lo que sigue en metros es el largo de la barra.
+            if ($marcado && preg_match('/'.preg_quote($m[0], '/').'\s+('.$numero.')\s*(MTS?|METROS?|M)(?![A-Z])/iu', $renglon, $l)) {
+                $medidas['texto'] .= ' '.trim(substr($l[0], strlen($m[0])));
+                $numeros[] = $this->aMilimetros($l[1], $l[2], false);
+            }
         } elseif (preg_match('/[Ø⌀]\s*('.$numero.')(?!\d|[.,]\d|\s*\/)/u', $renglon, $m)) {
             // "Ø4,76" sin MM: el simbolo ya dice que es un diametro, y sin
             // unidad es en milimetros. DIA no: tambien es "dia de entrega".
@@ -1751,7 +1789,67 @@ class LectorDeSolicitud
             $medidas[$columna] = $n;
         }
 
+        // «Ø 60,30 mm SCH STD»: la pared sale de la tabla, por el diámetro.
+        if ($forma?->usa_cano && $medidas['diametro_mm'] !== null && ($schedule = $this->schedule($renglon)) !== null) {
+            $this->ponerCano($medidas, $this->canoDeLaTabla(null, $medidas['diametro_mm'], $schedule), true);
+        }
+
         return $medidas;
+    }
+
+    /**
+     * El caño de la tabla, como lo elige el editor: «5" SCH 10S» es Ø 141,3 x 3,40.
+     * Por la pulgada o por el diámetro; sin schedule, cualquiera de esa medida.
+     */
+    private function canoDeLaTabla(?float $pulgada, ?float $diametro, ?string $schedule): ?CanoEstandar
+    {
+        $this->canos ??= CanoEstandar::where('activo', true)->orderBy('orden')->get();
+
+        return $this->canos->first(fn (CanoEstandar $c) => ($pulgada !== null
+                ? abs($this->pulgadas($c->nombre) - $pulgada) < 0.01
+                : abs((float) $c->diametro_mm - $diametro) < 0.2)
+            && ($schedule === null || strcasecmp($c->schedule, $schedule) === 0));
+    }
+
+    /**
+     * Lo que falta de la medida, de la tabla. La pared y el caño elegido solo
+     * con schedule; y el caño, solo si lo escrito es lo suyo: una pared
+     * escrita distinta manda sobre la tabla.
+     */
+    private function ponerCano(array &$medidas, ?CanoEstandar $cano, bool $conPared, string $punta = ''): void
+    {
+        if ($cano === null) {
+            return;
+        }
+
+        $medidas['diametro'.$punta.'_mm'] ??= (float) $cano->diametro_mm;
+
+        if (! $conPared) {
+            return;
+        }
+
+        $medidas['espesor'.$punta.'_mm'] ??= (float) $cano->pared_mm;
+
+        if ($punta === '' && abs($medidas['espesor_mm'] - (float) $cano->pared_mm) < 0.01
+            && abs($medidas['diametro_mm'] - (float) $cano->diametro_mm) < 0.2) {
+            $medidas['cano_id'] = $cano->id;
+        }
+    }
+
+    /** «1 1/2», «3/4», «1.5» o «1,5»: la pulgada como número. */
+    private function pulgadas(string $texto): float
+    {
+        $t = trim(str_replace(['"', ','], ['', '.'], $texto));
+
+        return preg_match('/^(?:(\d+)\s+)?(\d+)\s*\/\s*(\d+)$/', $t, $f)
+            ? (float) $f[1] + (int) $f[2] / max(1, (int) $f[3])
+            : (float) $t;
+    }
+
+    /** «Sch 10S», «SCH40S», «SCH. STD»: el schedule como lo guarda la tabla. */
+    private function schedule(string $texto): ?string
+    {
+        return preg_match('/\bSCH\.?\s*(\d+S?|X{1,2}S|STD)\b/iu', $texto, $s) ? mb_strtoupper($s[1]) : null;
     }
 
     /**

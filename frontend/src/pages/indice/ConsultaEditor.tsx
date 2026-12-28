@@ -1170,7 +1170,7 @@ export default function ConsultaEditor() {
 
         // Las medidas que se entendieron, en los campos de su forma.
         const medidas = medidasDeLaLinea(
-          { diametro_mm: l.diametro_mm, espesor_mm: l.espesor_mm, ancho_mm: l.ancho_mm, largo_mm: l.largo_mm },
+          l,
           catalogos?.formas.find((f) => f.id === l.forma_id) ?? null,
         )
 
@@ -1235,6 +1235,8 @@ export default function ConsultaEditor() {
           // piezas en 1 el peso de la linea sale por una sola.
           piezas: String(l.cantidad ?? 1),
           medidas,
+          // «5" SCH 10S»: el caño de la tabla queda elegido, y la descripción sale como lo pidió.
+          canoId: l.cano_id ?? null,
         },
         }
       })
@@ -2438,7 +2440,15 @@ function Encabezado({
  * lado, y el de una hexagonal la distancia entre caras.
  */
 function medidasDeLaLinea(
-  l: { diametro_mm?: number | null; espesor_mm?: number | null; ancho_mm?: number | null; largo_mm?: number | null },
+  l: {
+    diametro_mm?: number | null
+    espesor_mm?: number | null
+    ancho_mm?: number | null
+    largo_mm?: number | null
+    // La salida de una reducción.
+    diametro2_mm?: number | null
+    espesor2_mm?: number | null
+  },
   forma: Forma | null,
   largoForzadoMm?: number,
 ): Record<string, { valor: string; unidad: string }> {
@@ -2454,7 +2464,11 @@ function medidasDeLaLinea(
             ? l.espesor_mm
             : campo.clave === 'width'
               ? l.ancho_mm
-              : null
+              : campo.clave === 'outer2'
+                ? l.diametro2_mm
+                : campo.clave === 'wall2'
+                  ? l.espesor2_mm
+                  : null
 
     medidas[campo.clave] = { valor: valor ? String(valor) : '', unidad: 'mm' }
   }
