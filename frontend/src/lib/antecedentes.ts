@@ -17,6 +17,8 @@ export type LineaDeAntecedente = {
   material: string | null
   forma: string | null
   medidas: string
+  /** Sin medidas cargadas: el renglón tal cual, donde se ve por qué coincide. */
+  texto: string | null
   cantidad: number | null
   unidad: string | null
   precio_unitario: number | null
@@ -44,13 +46,15 @@ export type RespuestaDeAntecedentes = {
   total: number
   /** Material que el motor resolvió donde el lector no lo reconoció: {índice: nombre}. */
   resueltos: Record<number, string | null>
+  /** Forma más precisa que la leída, que es la que se buscó: {índice: nombre}. */
+  formas: Record<number, string>
   mensaje: string
 }
 
 /** Lo que el motor necesita de cada renglón para buscar parecidos. */
 export type LineaParaBuscar = Pick<
   LineaInterpretada,
-  'material_id' | 'pedido_material' | 'forma_id' | 'diametro_mm' | 'espesor_mm' | 'ancho_mm' | 'largo_mm'
+  'material_id' | 'pedido_material' | 'forma_id' | 'diametro_mm' | 'espesor_mm' | 'ancho_mm' | 'largo_mm' | 'descripcion'
 >
 
 export async function buscarAntecedentes(

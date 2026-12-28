@@ -66,7 +66,7 @@ const TOLERANCIAS: { valor: number; etiqueta: string }[] = [
 type Elegida = LineaDeAntecedente & { de: string }
 
 function textoDeLinea(l: LineaDeAntecedente): string {
-  return [[l.material, l.forma].filter(Boolean).join(' '), l.medidas && `${l.medidas} mm`].filter(Boolean).join(' ')
+  return [[l.material, l.forma].filter(Boolean).join(' '), l.medidas ? `${l.medidas} mm` : l.texto].filter(Boolean).join(' ')
 }
 
 function paraBuscar(l: LineaInterpretada): LineaParaBuscar {
@@ -80,6 +80,8 @@ function paraBuscar(l: LineaInterpretada): LineaParaBuscar {
     espesor_mm: l.espesor_mm,
     ancho_mm: l.ancho_mm,
     largo_mm: l.largo_mm,
+    // El renglón: puede nombrar una forma más precisa ("alambre trenzado").
+    descripcion: l.descripcion,
   }
 }
 
@@ -249,7 +251,7 @@ export default function Antecedentes() {
               const reconocido = Boolean((l.material_id || resp?.resueltos?.[i]) && l.forma_id)
               return (
                 <Chip key={i} tono={reconocido ? 'neutro' : 'ambar'}>
-                  {[material, l.forma, l.dimensiones].filter(Boolean).join(' · ') || l.descripcion || '—'}
+                  {[material, resp?.formas?.[i] ?? l.forma, l.dimensiones].filter(Boolean).join(' · ') || l.descripcion || '—'}
                 </Chip>
               )
             })}
@@ -401,6 +403,7 @@ function FilaAntecedente({
               </span>
               <span className="font-semibold text-ink">{[l.material, l.forma].filter(Boolean).join(' ')}</span>
               {l.medidas && <span className="text-muted">{l.medidas} mm</span>}
+              {!l.medidas && l.texto && <span className="min-w-0 text-left text-[11px] text-faint">«{l.texto}»</span>}
               {l.cantidad != null && (
                 <span className="text-faint">
                   · {l.cantidad} {l.unidad ?? ''}

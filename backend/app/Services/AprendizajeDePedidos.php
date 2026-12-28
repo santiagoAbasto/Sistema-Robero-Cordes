@@ -319,7 +319,9 @@ class AprendizajeDePedidos
      */
     private function aprenderForma(string $renglon, int $formaId, LecturaDePedido $lectura): ?string
     {
-        $forma = Forma::find($formaId);
+        // Una forma que no se usa al cotizar (la de una línea vieja copiada desde Antecedentes) no se aprende:
+        // la lectura propondría una forma que la pantalla no ofrece.
+        $forma = Forma::where('activo', true)->find($formaId);
         $alias = $forma ? $this->pedazoQueNombra($renglon, 'Te paso un renglon de un pedido de metales y la forma correcta del producto. '
             .'Devolve SOLO un JSON {"texto": ...} con el pedazo del renglon que nombra esa forma (barra, chapa, caño, brida...), '
             .'copiado letra por letra, sin el material, sin medidas ni cantidades. '
