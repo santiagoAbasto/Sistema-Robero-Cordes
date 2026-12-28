@@ -19,6 +19,7 @@ use Illuminate\Support\Collection;
  *  - material y forma IGUALES (un material distinto no es la misma pieza). Si
  *    el renglón nombra una forma más precisa que la leída, aunque esté inactiva
  *    ("alambre trenzado" no es alambre), se busca esa (pedido del 23-12-2026).
+ *    Un renglón sin ningún material escrito se busca en cualquier material, con aviso.
  *  - las medidas de seccion dentro de una tolerancia (±5% por defecto).
  *  - el LARGO no entra en el parecido: la barra y el cano se cortan a medida,
  *    y filtrar por largo dejaria afuera la misma pieza con otro corte.
@@ -63,6 +64,7 @@ class BuscadorDeAntecedentes
         $sinMaterial = 0;
         $resueltos = [];
         $precisas = [];
+        $cualquierMaterial = [];
         /** @var array<int,array{consulta: \App\Models\Consulta, cercania: array<int,float>, linea: array<int,ConsultaLinea>}> $porConsulta */
         $porConsulta = [];
 
@@ -77,18 +79,33 @@ class BuscadorDeAntecedentes
                 }
             }
 
-            if (empty($pedido['material_id']) || empty($pedido['forma_id'])) {
+            // La IA deja la forma vacía si no es una activa ("ALAMBRE TRENZADO"): se lee del renglón.
+            $formaDelTexto = empty($pedido['forma_id']) && filled($pedido['descripcion'] ?? null)
+                ? app(LectorDeSolicitud::class)->formaDe((string) $pedido['descripcion'])
+                : null;
+            if ($formaDelTexto) {
+                $pedido['forma_id'] = $formaDelTexto->id;
+            }
+
+            // Sin ningún material escrito, se busca la forma en cualquier material (y se avisa).
+            // Escrito y sin reconocer, no: traería otro material como si fuera el pedido.
+            $deCualquiera = empty($pedido['material_id']) && blank($pedido['pedido_material'] ?? null);
+
+            if ((empty($pedido['material_id']) && ! $deCualquiera) || empty($pedido['forma_id'])) {
                 $sinMaterial++;
 
                 continue;
+            }
+            if ($deCualquiera) {
+                $cualquierMaterial[] = $i;
             }
 
             $leida = Forma::find($pedido['forma_id']);
             $precisa = $leida && filled($pedido['descripcion'] ?? null)
                 ? app(LectorDeSolicitud::class)->formaMasPrecisa((string) $pedido['descripcion'], $leida)
                 : null;
-            if ($precisa) {
-                $precisas[$i] = $precisa->nombre;
+            if ($precisa || $formaDelTexto) {
+                $precisas[$i] = ($precisa ?? $leida)->nombre;
             }
 
             foreach ($this->historicasParecidas($pedido, $excluirConsulta, $leida, $precisa) as $h) {
@@ -123,8 +140,10 @@ class BuscadorDeAntecedentes
             // Que material entendio el motor donde el lector no lo reconocio:
             // {indice del renglon => nombre}, para que la pantalla lo muestre.
             'resueltos' => $this->nombresDe($resueltos),
-            // La forma más precisa que se buscó: {indice del renglon => nombre}.
+            // La forma que se buscó cuando no es la que vino: {indice del renglon => nombre}.
             'formas' => $precisas,
+            // Renglones sin material escrito, buscados en cualquier material.
+            'cualquier_material' => $cualquierMaterial,
         ];
     }
 
@@ -151,7 +170,7 @@ class BuscadorDeAntecedentes
         $q = ConsultaLinea::query()
             // Solo de cotizaciones vigentes: ni borradas ni anuladas.
             ->whereHas('consulta')
-            ->where('material_id', $pedido['material_id'])
+            ->when($pedido['material_id'] ?? null, fn ($q, $m) => $q->where('material_id', $m))
             ->where('quitada', false)
             ->whereNull('alternativa_de_id');
 

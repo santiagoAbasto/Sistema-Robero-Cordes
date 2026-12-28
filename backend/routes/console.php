@@ -16,6 +16,13 @@ Artisan::command('ia:aprender {--minutos=30 : cuánto esperar a que la persona g
     foreach ($r['alias'] as $alias) {
         $this->line("Aprendí: {$alias}");
     }
+
+    // Cada lectura nueva ya revisa lo pendiente: un 0 arriba es lo normal. Esto es lo acumulado.
+    $i = $aprendizaje->informe();
+    $this->line("Últimos {$i['dias']} días: {$i['lecturas']} lecturas revisadas, {$i['guardadas']} guardadas como cotización, "
+        ."{$i['lineas']} líneas comparadas ({$i['lineas_bien']} bien de entrada), {$i['pendientes']} esperando a que se guarden.");
+    $lista = $i['aprendidos']->map(fn ($a) => "{$a['alias']} = {$a['es']}".($a['activo'] ? '' : ' (no se usa)'))->implode(', ');
+    $this->line('Aprendido: '.($lista ?: 'nada todavía').'. El detalle está en Configuración › Lectura con IA.');
 })->purpose('Compara las lecturas de pedidos con lo que se guardó y aprende cómo escriben los clientes materiales, formas y unidades');
 
 Schedule::command('ia:aprender')->hourly()->withoutOverlapping();

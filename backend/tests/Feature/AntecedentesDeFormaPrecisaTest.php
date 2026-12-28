@@ -118,4 +118,33 @@ class AntecedentesDeFormaPrecisaTest extends TestCase
         $this->assertSame($this->alambre, $lineas[0]['forma_id']);
         $this->assertSame(0, AliasAprendido::count());
     }
+
+    public function test_sin_material_escrito_busca_la_forma_en_cualquier_material(): void
+    {
+        $viejo = $this->cotizacion('Metales Uno SRL', ['forma_id' => $this->trenzado, 'descripcion' => 'TUNGSTENO ALAMBRE TRENZADO 0.76 MM X 3']);
+        $this->cotizacion('Aceros Ejemplo SRL', ['forma_id' => $this->alambre, 'descripcion' => 'Tungsteno alambre Ø3', 'diametro_mm' => 3]);
+
+        // Como lo devuelve la IA: sin material, y sin forma porque la trenzada no es activa.
+        $r = $this->postJson('/api/antecedentes/buscar', ['lineas' => [
+            ['descripcion' => 'ALAMBRE TRENZADO', 'material_id' => null, 'forma_id' => null],
+        ]])->assertOk()->json();
+
+        $this->assertSame([$viejo], array_column($r['antecedentes'], 'consulta_id'));
+        $this->assertSame([0], $r['cualquier_material']);
+        $this->assertSame('ALAMBRE TRENZADO', $r['formas'][0]);
+        $this->assertSame(0, $r['lineas_sin_material']);
+    }
+
+    public function test_un_material_escrito_que_no_se_reconoce_no_trae_otro_material(): void
+    {
+        $this->cotizacion('Metales Uno SRL', ['forma_id' => $this->trenzado, 'descripcion' => 'TUNGSTENO ALAMBRE TRENZADO 0.76 MM X 3']);
+
+        $r = $this->postJson('/api/antecedentes/buscar', ['lineas' => [
+            ['descripcion' => 'Material Inventado alambre trenzado', 'pedido_material' => 'Material Inventado', 'material_id' => null, 'forma_id' => null],
+        ]])->assertOk()->json();
+
+        $this->assertSame([], $r['antecedentes']);
+        $this->assertSame(1, $r['lineas_sin_material']);
+        $this->assertSame([], $r['cualquier_material']);
+    }
 }

@@ -164,4 +164,13 @@ class AprendeFormaYUnidadTest extends TestCase
         ]);
         $this->assertSame(['SOLERA → PLANCHUELA', 'LIBRAS → LB'], app(AprendizajeDePedidos::class)->revisar()['alias']);
     }
+
+    public function test_ia_aprender_muestra_lo_acumulado_aunque_no_haya_nada_pendiente(): void
+    {
+        $this->artisan('ia:aprender')
+            ->expectsOutputToContain('Lecturas revisadas: 0')
+            ->expectsOutputToContain('Últimos 90 días: 0 lecturas revisadas')
+            ->expectsOutputToContain('Aprendido: nada todavía')
+            ->assertSuccessful();
+    }
 }
