@@ -741,10 +741,11 @@ class LectorDeSolicitudTest extends TestCase
     public function test_en_una_lista_numerada_el_numero_es_el_item_no_la_cantidad(): void
     {
         $lineas = $this->lector->interpretar("Cotizar:\n1 Caño sin costura INCONEL 625 Ø 60,3 x 3,91 mm, 2 unidades\n"
-            ."2 Chapa INCONEL 600 espesor 4 mm, 5 unidades\n3 Barra redonda Titanio Ø 12 mm")['lineas'];
+            ."2 Chapa INCONEL 600 espesor 4 mm, 5 unidades\n3 Barra redonda Titanio Ø 12 mm\n4 7 unid AISI 304 13mm x 1m x 2m")['lineas'];
 
-        $this->assertSame(['1', '2', '3'], array_column($lineas, 'item_cliente'));
-        $this->assertSame([2.0, 5.0, null], array_map(fn ($l) => $l['cantidad'] === null ? null : (float) $l['cantidad'], $lineas));
+        $this->assertSame(['1', '2', '3', '4'], array_column($lineas, 'item_cliente'));
+        // El 4 es el ítem y el 7 la cantidad.
+        $this->assertSame([2.0, 5.0, null, 7.0], array_map(fn ($l) => $l['cantidad'] === null ? null : (float) $l['cantidad'], $lineas));
     }
 
     /** «1 barra», «2 barras», «3 barras»: ahí el número sí es la cantidad. */
