@@ -227,6 +227,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/consultas/{consulta}/venta', [ConsultaEscrituraController::class, 'datosDeLaVenta']);
     Route::put('/consultas/{consulta}/nota', [ConsultaEscrituraController::class, 'cambiarNota']);
     Route::put('/consultas/{consulta}/compra', [ConsultaEscrituraController::class, 'marcarCompra']);
+    Route::post('/consultas/{consulta}/archivos', [ConsultaEscrituraController::class, 'agregarArchivo']);
+    Route::get('/consultas/{consulta}/archivos/{archivo}', [ConsultaEscrituraController::class, 'bajarArchivo']);
     Route::post('/consultas/{consulta}/comprobantes', [ConsultaEscrituraController::class, 'agregarComprobante']);
     Route::put('/consultas/{consulta}/comprobantes/{comprobante}', [ConsultaEscrituraController::class, 'editarComprobante']);
     Route::delete('/consultas/{consulta}/comprobantes/{comprobante}', [ConsultaEscrituraController::class, 'borrarComprobante']);

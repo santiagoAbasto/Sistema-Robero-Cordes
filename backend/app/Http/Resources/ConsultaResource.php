@@ -102,11 +102,15 @@ class ConsultaResource extends JsonResource
             // Qué se compró (compra parcial) y los comprobantes, uno por renglón.
             'compra' => $this->when($this->relationLoaded('lineas'), fn () => $this->compra()),
             'comprobantes' => $this->whenLoaded('comprobantes', fn () => $this->comprobantes->map(fn ($c) => [
-                'id' => $c->id, 'tipo' => $c->tipo, 'numero' => $c->numero,
+                'id' => $c->id, 'tipo' => $c->tipo, 'letra' => $c->letra, 'numero' => $c->numero,
                 'fecha' => $c->fecha?->format('Y-m-d'), 'nota' => $c->nota,
                 'importe' => $c->importe !== null ? (float) $c->importe : null,
                 // Los PDF que hay en la carpeta de red: 'emitido' y, de un remito, 'escaneado'.
-                'pdfs' => array_keys(\App\Services\ComprobantesEnRed::pdfs($c->tipo, $c->numero)),
+                'pdfs' => array_keys(\App\Services\ComprobantesEnRed::pdfs($c->tipo, $c->numero, $c->letra)),
+            ])),
+            // Lo que mandó el cliente: su pedido, su orden de compra.
+            'archivos' => $this->whenLoaded('archivos', fn () => $this->archivos->map(fn ($a) => [
+                'id' => $a->id, 'nombre' => $a->nombre, 'fecha' => $a->created_at?->format('Y-m-d'),
             ])),
             'juego_condiciones' => $this->juego_condiciones,
             'condiciones' => $this->whenLoaded('condiciones', fn () => $this->condiciones->map(fn ($c) => [

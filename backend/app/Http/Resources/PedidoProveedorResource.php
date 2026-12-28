@@ -26,6 +26,12 @@ class PedidoProveedorResource extends JsonResource
                 'mm' => $this->correoPropuesto('mm', $request->user()?->name),
                 'pulgadas' => $this->correoPropuesto('pulgadas', $request->user()?->name),
             ]),
+            // El mismo correo en inglés, para los proveedores del exterior.
+            'idioma' => $this->idiomaSugerido(),
+            'correo_en' => $this->whenLoaded('lineas', fn () => [
+                'mm' => $this->correoPropuesto('mm', $request->user()?->name, 'en'),
+                'pulgadas' => $this->correoPropuesto('pulgadas', $request->user()?->name, 'en'),
+            ]),
             'proveedor' => $this->proveedor?->nombre,
             'proveedor_id' => $this->empresa_id,
             'consulta_id' => $this->consulta_id,

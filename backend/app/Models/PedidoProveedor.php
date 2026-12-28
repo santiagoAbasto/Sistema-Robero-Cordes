@@ -86,22 +86,48 @@ class PedidoProveedor extends Model
      *
      * @return array{asunto: string, cuerpo: string}
      */
-    public function correoPropuesto(string $sistema, ?string $quienManda): array
+    public function correoPropuesto(string $sistema, ?string $quienManda, string $idioma = 'es'): array
     {
         $renglones = $this->lineas->values()
-            ->map(fn ($l, $i) => ($i + 1).'. '.$l->textoParaProveedor($sistema))
+            ->map(fn ($l, $i) => ($i + 1).'. '.$l->textoParaProveedor($sistema, $idioma))
             ->implode("\n");
+
+        $firma = ($quienManda ? "\n{$quienManda}" : '')."\nRoberto Cordes S.A.";
+        $observaciones = $this->observaciones ? trim($this->observaciones)."\n\n" : '';
+
+        // Al exterior se le escribe en inglés (Roberto, 28-12-2026). Las observaciones van como se escribieron.
+        if ($idioma === 'en') {
+            $nota = $sistema === 'pulgadas' ? "Sizes are in inches and feet; millimeters in brackets.\n\n" : '';
+
+            return [
+                'asunto' => "Request for quotation {$this->numero} - Roberto Cordes S.A.",
+                'cuerpo' => "Hello, could you please quote the following materials?\n\n{$renglones}\n\n{$nota}{$observaciones}"
+                    ."Please let us know the unit price, currency, delivery time for each item, and offer validity.\n"
+                    ."Please also tell us if a mill test certificate is included and how the material is packed.\n"
+                    ."Reference: {$this->numero}.\n\n"
+                    .'Best regards,'.$firma,
+            ];
+        }
 
         $nota = $sistema === 'pulgadas' ? "Las medidas van en pulgadas y pies; entre paréntesis, en milímetros.\n\n" : '';
 
         return [
             'asunto' => "Pedido de cotización {$this->numero} - Roberto Cordes S.A.",
-            'cuerpo' => "Hola, ¿nos podrían cotizar los siguientes materiales?\n\n{$renglones}\n\n{$nota}"
-                .($this->observaciones ? trim($this->observaciones)."\n\n" : '')
-                ."Por favor, indíquennos precio unitario, moneda, plazo de entrega y validez de la oferta.\n"
+            'cuerpo' => "Hola, ¿nos podrían cotizar los siguientes materiales?\n\n{$renglones}\n\n{$nota}{$observaciones}"
+                ."Por favor, indíquennos precio unitario, moneda, plazo de entrega de cada ítem y validez de la oferta.\n"
+                ."Aclárennos también si incluye certificado de calidad y cómo viene embalado.\n"
                 ."Referencia: {$this->numero}.\n\n"
-                .'Saludos,'.($quienManda ? "\n{$quienManda}" : '')."\nRoberto Cordes S.A.",
+                .'Saludos,'.$firma,
         ];
+    }
+
+    /** En qué idioma se le escribe: castellano a los de habla hispana (o sin país cargado); al resto, inglés. */
+    public function idiomaSugerido(): string
+    {
+        $pais = mb_strtolower(\Illuminate\Support\Str::ascii((string) $this->proveedor?->pais?->nombre));
+
+        return $pais === '' || preg_match('/argentina|bolivia|chile|uruguay|paraguay|peru|colombia|mexico|espana|venezuela|ecuador/', $pais)
+            ? 'es' : 'en';
     }
 
     public function proveedor(): BelongsTo

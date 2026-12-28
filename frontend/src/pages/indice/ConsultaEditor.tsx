@@ -106,7 +106,7 @@ import { armarDescripcion, armarDimensiones, camposEnOrden } from '../../lib/des
 import { condicionesConLaFicha } from '../../lib/condiciones'
 import { sinFormato } from '../../lib/formato'
 import { AreaConFormato } from '../../components/TextoConFormato'
-import type { Catalogos, Consulta, ConsultaLinea, Empresa, Forma } from '../../types/indice'
+import type { Catalogos, Consulta, ConsultaLinea, Empresa, Forma, NormaDelRenglon } from '../../types/indice'
 
 /* ---------------------------------------------------------------------------
    Carga y modificación de una cotización, un pedido o una observación.
@@ -129,6 +129,8 @@ const PASOS: { clave: Paso; titulo: string }[] = [
 
 interface LineaForm extends DatosLinea {
   clave: string
+  /** Si el renglón nombra una norma, si alcanza para cotizar. Lo calcula el servidor. */
+  norma?: NormaDelRenglon | null
   /**
    * Si esta línea es una alternativa, la `clave` de su línea madre. Se trabaja
    * por clave y no por índice —el índice cambia al agregar o quitar líneas— y
@@ -184,6 +186,15 @@ const sinMedidas = (m: Record<string, { valor: string }> | null | undefined) =>
  * alternativas), así que alcanza con contar madres y, dentro de cada una, sus
  * alternativas.
  */
+/** El mensaje para pedirle al cliente el grado que falta, listo para pegar. */
+function pedidoDeAclaracion(incompletas: { item: string; pedir: string }[]): string {
+  return [
+    'Buen día. Para poder cotizarles necesitamos que nos confirmen el grado del material de estos ítems:',
+    ...incompletas.map((l) => `- Ítem ${l.item}: ${l.pedir}.`),
+    'Muchas gracias.',
+  ].join('\n')
+}
+
 function etiquetasDeItem(lineas: LineaForm[]): string[] {
   let madre = 0
   const nroDe: Record<string, number> = {}
@@ -298,6 +309,8 @@ function desdeConsulta(c: Consulta, catalogos: Catalogos | null): LineaForm[] {
     descripcion: l.descripcion,
     codigo_cliente: l.codigo_cliente,
     item_cliente: l.item_cliente,
+    renglon_cliente: l.renglon_cliente ?? null,
+    norma: l.norma ?? null,
     nota: l.nota,
     material_id: l.material_id,
     forma_id: l.forma_id,
@@ -574,8 +587,12 @@ export default function ConsultaEditor() {
     if (!existente) return
     const monedaId = catalogos?.monedas.find((m) => m.nombre === existente.moneda)?.id ?? ''
     setTipo(existente.tipo)
+    // Una revisión en borrador de otro día sale con fecha de hoy: si no, la
+    // validez corre desde que se empezó y puede nacer vencida (Roberto, 28-12-2026).
+    const vieja = !!existente.revision_de_id && !existente.emitida && existente.fecha < hoy()
+    if (vieja) setAviso(`La revisión se había empezado el ${fmtFecha(existente.fecha)}: la fecha pasó a hoy y la validez corre desde hoy.`)
     setCabecera({
-      fecha: existente.fecha,
+      fecha: vieja ? hoy() : existente.fecha,
       validez_dias: existente.validez_dias,
       contacto_id: existente.contacto?.id ?? '',
       moneda_id: monedaId,
@@ -744,6 +761,10 @@ export default function ConsultaEditor() {
   }, [lineas])
 
   const iguales = lineas.filter((l) => !l.quitada && !l.madreClave && l.igual_a_lo_pedido).length
+  // Los renglones que nombran una norma sin el grado: hay que pedírselo al cliente.
+  const incompletas = lineas
+    .map((l, i) => ({ item: l.item_cliente || String(i + 1), pedir: !l.quitada && l.norma?.falta ? l.norma.pedir : null }))
+    .filter((l): l is { item: string; pedir: string } => l.pedir !== null)
   const vigentes = lineas.filter((l) => !l.quitada && !l.madreClave).length
 
   // Cuántos kilos suman las líneas que se facturan por peso (sin alternativas).
@@ -808,6 +829,7 @@ export default function ConsultaEditor() {
         dimensionesAMano: _dam,
         descripcionAMano: _desam,
         leidas: _leidas,
+        norma: _norma,
         ...l
       }) => ({
         ...l,
@@ -1184,6 +1206,9 @@ export default function ConsultaEditor() {
         caracteristicas: l.caracteristicas ?? null,
         // La posición que el cliente le puso al renglón en su tabla ("10", "20").
         item_cliente: esAlternativa ? null : (l.item_cliente ?? null),
+        // El renglón tal cual, a la vista en la línea: se compara sin subir hasta el pedido.
+        renglon_cliente: esAlternativa ? null : l.descripcion,
+        norma: esAlternativa ? null : (l.norma ?? null),
         descripcion: l.descripcion,
         material_id: l.material_id,
         forma_id: l.forma_id,
@@ -1954,6 +1979,39 @@ export default function ConsultaEditor() {
               <p className="mt-1.5 max-h-[132px] overflow-y-auto whitespace-pre-wrap text-[12.5px] leading-relaxed text-slate-700">
                 {cabecera.solicitud_texto}
               </p>
+            </Card>
+          )}
+
+          {/*
+            Una norma sin el grado ("ASME SA-790" a secas) no se puede cotizar:
+            antes de cargarlo se le pide al cliente que lo complete (Roberto, 28-12-2026).
+          */}
+          {ver('lineas') && incompletas.length > 0 && (
+            <Card className="border-[#f3d9a6] bg-[#fff8ee] px-[22px] py-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-[10.5px] font-bold uppercase tracking-wide text-warning-ink">
+                  Faltan datos para cotizar
+                </span>
+                <Boton
+                  variante="suave"
+                  className="ml-auto"
+                  onClick={() =>
+                    navigator.clipboard
+                      .writeText(pedidoDeAclaracion(incompletas))
+                      .then(() => setAviso('Listo: el pedido de aclaración quedó copiado. Pegalo en el mail o el WhatsApp al cliente.'))
+                      .catch(() => setError('No se pudo copiar: seleccioná el texto y copialo a mano.'))
+                  }
+                >
+                  Copiar el pedido de aclaración para el cliente
+                </Boton>
+              </div>
+              <ul className="mt-1.5 list-disc pl-5 text-[12.5px] leading-relaxed text-slate-700">
+                {incompletas.map((l) => (
+                  <li key={l.item}>
+                    Ítem {l.item}: {l.pedir}
+                  </li>
+                ))}
+              </ul>
             </Card>
           )}
 
@@ -4003,6 +4061,25 @@ function LineaFila({
 
         {linea.quitada && <Chip tono="neutro">quitada</Chip>}
         {linea.no_cotizada && <Chip tono="ambar">No se cotiza</Chip>}
+
+        {/* Lo que escribió el cliente, en la misma línea: se compara sin subir hasta el pedido (Roberto, 28-12-2026). */}
+        {linea.renglon_cliente && !esAlternativa && (
+          <div className="basis-full rounded-[8px] border border-line bg-app px-2.5 py-1.5 text-[12px] leading-relaxed text-slate-600">
+            <span className="font-semibold text-ink">El cliente escribió: </span>
+            {linea.renglon_cliente}
+            {linea.norma?.falta && (
+              <span className="mt-1 block font-semibold text-warning-ink">
+                Falta el grado del material: {linea.norma.pedir}. Pedíselo al cliente antes de cotizar.
+              </span>
+            )}
+            {linea.norma && !linea.norma.falta && (
+              <span className="mt-1 block text-success-ink">
+                {linea.norma.texto}: {linea.norma.grado && /^S\d{5}$/.test(linea.norma.grado) ? `UNS ${linea.norma.grado}` : linea.norma.grado}
+                {linea.norma.comun ? ` (${linea.norma.comun})` : ''}
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="ml-auto flex items-center gap-3">
           {/*

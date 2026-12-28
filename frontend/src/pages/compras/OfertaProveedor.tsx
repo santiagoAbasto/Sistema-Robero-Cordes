@@ -113,6 +113,7 @@ export default function OfertaProveedor() {
                 <th className="px-4 py-2.5 text-right font-semibold">Cantidad</th>
                 <th className="px-4 py-2.5 text-right font-semibold">Precio unit.</th>
                 <th className="px-4 py-2.5 text-right font-semibold">Importe</th>
+                <th className="px-4 py-2.5 font-semibold">Plazo</th>
               </tr>
             </thead>
             <tbody>
@@ -128,6 +129,7 @@ export default function OfertaProveedor() {
                   </td>
                   <td className="whitespace-nowrap px-4 py-2.5 text-right">{con(l.precio_unitario)}</td>
                   <td className="px-4 py-2.5 whitespace-nowrap text-right font-semibold text-ink">{con(l.importe)}</td>
+                  <td className="px-4 py-2.5 text-muted">{l.plazo ?? o.plazo_entrega ?? '—'}</td>
                 </tr>
               ))}
             </tbody>
@@ -135,6 +137,7 @@ export default function OfertaProveedor() {
               <tr className="border-t border-line-strong bg-app">
                 <td className="px-4 py-2.5 font-semibold text-ink" colSpan={4}>Total</td>
                 <td className="px-4 py-2.5 whitespace-nowrap text-right font-semibold text-ink">{con(o.total)}</td>
+                <td />
               </tr>
             </tfoot>
           </table>

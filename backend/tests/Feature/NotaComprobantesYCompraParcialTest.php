@@ -176,6 +176,25 @@ class NotaComprobantesYCompraParcialTest extends TestCase
         $this->assertSame(0, ConsultaLinea::where('consulta_id', $revId)->where('comprada', true)->count());
     }
 
+    /** Una revisión de una cotización del mes pasado vale desde hoy, no hasta el mes pasado (Roberto, 28-12-2026). */
+    public function test_la_revision_de_una_vieja_vale_desde_hoy(): void
+    {
+        [$c] = $this->emitidaConTresLineas(); // del 03-11
+
+        $rev = $this->getJson('/api/consultas/'.$this->postJson("/api/consultas/{$c->id}/revision")->json('data.id'))->json('data');
+
+        $this->assertSame(now()->toDateString(), $rev['fecha']);
+        $this->assertSame(now()->addDays($rev['validez_dias'])->toDateString(), substr($rev['vence_el'], 0, 10));
+        $this->assertFalse($rev['esta_vencida']);
+
+        // La que quedó a medio hacer de otro día: el botón la reabre con fecha de hoy.
+        Consulta::whereKey($rev['id'])->update(['fecha' => '2026-11-10', 'vence_el' => '2026-11-17']);
+        $this->postJson("/api/consultas/{$c->id}/revision")->assertStatus(409)->assertJsonPath('id', $rev['id']);
+        $abierta = Consulta::findOrFail($rev['id']);
+        $this->assertSame(now()->toDateString(), $abierta->fecha->toDateString());
+        $this->assertFalse($abierta->esta_vencida);
+    }
+
     public function test_los_tipos_de_comprobante_vienen_de_una_lista_editable(): void
     {
         $tipos = $this->getJson('/api/catalogos')->json('tipos_comprobante');

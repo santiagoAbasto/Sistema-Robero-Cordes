@@ -7,6 +7,7 @@ use App\Models\CanoEstandar;
 use App\Models\CondicionHabitual;
 use App\Models\CondicionPago;
 use App\Models\Consulta;
+use App\Models\ConsultaArchivo;
 use App\Models\ConsultaComprobante;
 use App\Models\ConsultaCondicion;
 use App\Models\Caracteristica;
@@ -25,6 +26,7 @@ use App\Services\CondicionesDeLaFicha;
 use App\Services\AprendizajeDePedidos;
 use App\Services\InterpreteIA;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
@@ -211,6 +213,14 @@ class ConsultaEscrituraController extends Controller
         $abierta = $consulta->versiones()->whereNull('emitida_el')->first();
 
         if ($abierta) {
+            // La que quedó a medio hacer de otro día sale hoy: la validez corre
+            // desde hoy, no desde que se empezó (Roberto, 28-12-2026).
+            if ($abierta->fecha?->lt(today())) {
+                $abierta->fecha = now()->toDateString();
+                $abierta->recalcularVencimiento();
+                $abierta->save();
+            }
+
             return response()->json([
                 'message' => 'Ya hay una revision en borrador de esta cotizacion. Seguí esa.',
                 'id' => $abierta->id,
@@ -699,6 +709,7 @@ class ConsultaEscrituraController extends Controller
         }
 
         $resultado = $interprete->interpretar($texto);
+        $resultado['lineas'] = array_map(fn (array $l) => $this->revisarLaLectura($l), $resultado['lineas']);
         $cuantas = count($resultado['lineas']);
 
         // Para aprender: lo propuesto se compara después con lo que la persona guarde.
@@ -718,6 +729,34 @@ class ConsultaEscrituraController extends Controller
                 ? 'No pudimos reconocer ninguna linea. Cargalas a mano.'
                 : $cuantas.' lineas reconocidas. Revisalas antes de guardar.',
         ]);
+    }
+
+    /**
+     * Lo que se agrega a cada línea leída (Roberto, 28-12-2026): arranca igual a
+     * lo pedido —si se cotiza distinto lo decide el equipo, no la lectura—, y
+     * si nombra una norma se dice si alcanza para cotizar. Con el grado (A182
+     * F60) se busca su material; sin él (SA-790 a secas) se avisa qué pedirle
+     * al cliente.
+     */
+    private function revisarLaLectura(array $linea): array
+    {
+        if (($linea['alternativa_de'] ?? null) !== null) {
+            return $linea;
+        }
+
+        $linea['igual_a_lo_pedido'] = true;
+        $norma = \App\Services\NormasDeMaterial::revisar($linea['descripcion'] ?? null);
+
+        if ($norma !== null) {
+            $linea['norma'] = $norma;
+
+            if (empty($linea['material_id']) && ! $norma['falta'] && ($material = \App\Services\NormasDeMaterial::material($norma))) {
+                $linea['material_id'] = $material->id;
+                $linea['material'] = $material->nombre;
+            }
+        }
+
+        return $linea;
     }
 
     // ------------------------------------------------------------- el estado
@@ -901,6 +940,8 @@ class ConsultaEscrituraController extends Controller
     {
         return $request->validate([
             'tipo' => ['required', 'string', 'max:120'],
+            // A, Crédito A o B: cada una tiene su numerador.
+            'letra' => ['nullable', \Illuminate\Validation\Rule::in(array_keys(ComprobantesEnRed::LETRAS))],
             'numero' => ['nullable', 'string', 'max:60'],
             'fecha' => ['nullable', 'date'],
             'nota' => ['nullable', 'string', 'max:500'],
@@ -921,10 +962,44 @@ class ConsultaEscrituraController extends Controller
     {
         abort_unless($comprobante->consulta_id === $consulta->id, 404);
 
-        $ruta = ComprobantesEnRed::pdfs($comprobante->tipo, $comprobante->numero)[$cual] ?? null;
+        $ruta = ComprobantesEnRed::pdfs($comprobante->tipo, $comprobante->numero, $comprobante->letra)[$cual] ?? null;
         abort_if($ruta === null, 404, 'No está el PDF en la carpeta de comprobantes.');
 
         return response()->file($ruta, ['Content-Type' => 'application/pdf']);
+    }
+
+    /** Un archivo que mandó el cliente: su pedido o su orden de compra. Se agrega, nunca se reemplaza. */
+    public function agregarArchivo(Request $request, Consulta $consulta)
+    {
+        $this->soloSiPuedeModificar($request);
+
+        $request->validate([
+            'archivo' => ['required', 'file', 'max:20480', 'extensions:pdf,doc,docx,xls,xlsx,xlsm,csv,txt,jpg,jpeg,png,msg,eml'],
+        ], [
+            'archivo.required' => 'Elegí el archivo que mandó el cliente.',
+            'archivo.extensions' => 'Ese tipo de archivo no se puede guardar: tiene que ser PDF, Word, Excel, una foto o un mail.',
+            'archivo.max' => 'El archivo pesa más de 20 MB.',
+        ]);
+
+        $archivo = $request->file('archivo');
+        $nombre = mb_substr($archivo->getClientOriginalName(), 0, 200);
+
+        $consulta->archivos()->create([
+            'nombre' => $nombre,
+            'ruta' => $archivo->store("consultas/{$consulta->id}"),
+            'user_id' => $request->user()?->id,
+        ]);
+        $consulta->anotarCambio('Archivo del cliente', null, null, $nombre);
+
+        return new ConsultaResource($this->recargar($consulta));
+    }
+
+    public function bajarArchivo(Consulta $consulta, ConsultaArchivo $archivo)
+    {
+        abort_unless($archivo->consulta_id === $consulta->id, 404);
+        abort_unless(Storage::exists($archivo->ruta), 404, 'El archivo no está en el servidor.');
+
+        return Storage::download($archivo->ruta, $archivo->nombre);
     }
 
     /** Un renglón más: anticipo, saldo, remito, nota de crédito, vale del expreso... */
@@ -1167,6 +1242,8 @@ class ConsultaEscrituraController extends Controller
             'lineas.*.igual_a_lo_pedido' => ['boolean'],
             'lineas.*.motivo_cambio' => ['nullable', 'string', 'max:120'],
             'lineas.*.pedido_material' => ['nullable', 'string', 'max:120'],
+            // El renglón como lo escribió el cliente: no se imprime.
+            'lineas.*.renglon_cliente' => ['nullable', 'string', 'max:2000'],
             'lineas.*.pedido_forma' => ['nullable', 'string', 'max:60'],
             'lineas.*.pedido_dimensiones' => ['nullable', 'string', 'max:120'],
             // Las medidas de lo pedido, campo por campo y con la misma
@@ -1794,7 +1871,7 @@ class ConsultaEscrituraController extends Controller
             'lineas.material', 'lineas.forma', 'lineas.unidadVenta',
             'lineas.unidadFactura', 'lineas.unidadPedida',
             'condiciones', 'observaciones.usuario', 'impresiones.contacto',
-            'impresiones.usuario', 'copiadaDe.empresa', 'emisor', 'comprobantes', 'anuladaPor:id,name',
+            'impresiones.usuario', 'copiadaDe.empresa', 'emisor', 'comprobantes', 'archivos', 'anuladaPor:id,name',
         ]);
     }
 }

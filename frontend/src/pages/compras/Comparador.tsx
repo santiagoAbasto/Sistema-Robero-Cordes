@@ -69,6 +69,15 @@ function Tablero({ datos }: { datos: Datos }) {
 
   const nadie = items.filter((it) => proveedores.every((p) => it.precios[String(p.oferta_id)]?.precio_unitario == null))
 
+  // Cuánto pesa cada ítem en la compra: el importe del más barato (en la moneda que se compara). No solo
+  // el precio unitario: un ítem barato por unidad puede ser el que más plata mueve (Roberto, 28-12-2026).
+  const [porImporte, setPorImporte] = useState(false)
+  const valor = (it: (typeof items)[number]) =>
+    (it.mejor_oferta_id != null ? it.precios[String(it.mejor_oferta_id)]?.importe : null) ?? 0
+  const totalValor = items.reduce((acc, it) => acc + valor(it), 0)
+  const parte = (it: (typeof items)[number]) => (totalValor > 0 ? Math.round((valor(it) / totalValor) * 100) : 0)
+  const filas = porImporte ? [...items].sort((a, b) => valor(b) - valor(a)) : items
+
   // Una orden por proveedor con algo elegido.
   const ordenes = useMemo(
     () =>
@@ -203,6 +212,27 @@ function Tablero({ datos }: { datos: Datos }) {
             </Aviso>
           )}
 
+          <div className="-mb-2 flex flex-wrap items-center gap-2 text-[12px] text-muted">
+            <span>Ordenar los ítems:</span>
+            {[
+              { v: false, t: 'como en la cotización' },
+              { v: true, t: 'por lo que más vale' },
+            ].map((o) => (
+              <button
+                key={o.t}
+                type="button"
+                aria-pressed={porImporte === o.v}
+                onClick={() => setPorImporte(o.v)}
+                className={cx(
+                  'rounded-[7px] border px-2.5 py-1 font-semibold',
+                  porImporte === o.v ? 'border-brand bg-brand-50 text-brand-700' : 'border-line-strong text-ink hover:bg-app',
+                )}
+              >
+                {o.t}
+              </button>
+            ))}
+          </div>
+
           <Card className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-[12.5px]">
               <thead>
@@ -224,19 +254,30 @@ function Tablero({ datos }: { datos: Datos }) {
                         <Chip tono="neutro">{p.origen}</Chip>
                         {!p.se_compara && <Chip tono="ambar">otra moneda</Chip>}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => todoA(p.oferta_id)}
-                        className="mt-1 text-[11px] font-semibold normal-case text-brand-600 hover:underline"
-                      >
-                        Todo lo que cotizó, a este
-                      </button>
+                      <div className="mt-1 flex flex-col items-end gap-0.5 normal-case">
+                        {/* En otra pestaña, para no perder lo elegido acá: condiciones, certificado, embalaje, su archivo. */}
+                        <Link
+                          to={`/compras/ofertas/${p.oferta_id}`}
+                          target="_blank"
+                          rel="noopener"
+                          className="text-[11px] font-semibold text-brand-600 hover:underline"
+                        >
+                          Ver su oferta{p.pedido_numero ? ` (${p.pedido_numero})` : ''}
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => todoA(p.oferta_id)}
+                          className="text-[11px] font-semibold text-brand-600 hover:underline"
+                        >
+                          Todo lo que cotizó, a este
+                        </button>
+                      </div>
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {items.map((it) => (
+                {filas.map((it) => (
                   <tr
                     key={it.consulta_linea_id}
                     className={cx('border-b border-line last:border-0 align-top', it.comprada === false && 'opacity-60')}
@@ -248,6 +289,13 @@ function Tablero({ datos }: { datos: Datos }) {
                         <p className="mt-0.5 text-[11.5px] text-muted">{it.medidas || it.descripcion}</p>
                       )}
                       {it.comprada === false && <p className="mt-0.5 text-[11px] text-faint">El cliente no lo compró</p>}
+                      {parte(it) > 0 && (
+                        <p className="mt-1">
+                          <Chip tono={parte(it) >= 20 ? 'ambar' : 'neutro'}>
+                            {parte(it) >= 20 ? `de los que más pesan: ${parte(it)} %` : `${parte(it)} % del total`}
+                          </Chip>
+                        </p>
+                      )}
                     </td>
                     <td className="px-4 py-2.5 text-right text-muted">
                       {it.cantidad != null ? `${it.cantidad}${it.unidad ? ` ${it.unidad}` : ''}` : '—'}
@@ -282,7 +330,11 @@ function Tablero({ datos }: { datos: Datos }) {
                           >
                             {esta && <Check className="h-3.5 w-3.5" />}
                             {mejor && <Trophy className="h-3 w-3 text-success-ink" aria-label="el más barato" />}
-                            {con(p.moneda, celda.precio_unitario)}
+                            <span className="flex flex-col items-end whitespace-nowrap leading-tight">
+                              <span>{con(p.moneda, celda.precio_unitario)} c/u</span>
+                              <span className="text-[11px] font-normal text-muted">importe {con(p.moneda, celda.importe)}</span>
+                              {celda.plazo && <span className="text-[11px] font-normal text-muted">entrega {celda.plazo}</span>}
+                            </span>
                           </button>
                         </td>
                       )

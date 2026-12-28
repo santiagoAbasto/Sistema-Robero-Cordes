@@ -232,6 +232,8 @@ function CargarOferta({
 }) {
   const catalogos = useCatalogos()
   const [precios, setPrecios] = useState<Record<number, string>>({})
+  // El plazo de cada ítem, si el proveedor lo da distinto del general (Roberto, 28-12-2026).
+  const [plazos, setPlazos] = useState<Record<number, string>>({})
   // null = sin tocar: arranca en la moneda por defecto del sistema.
   const [monedaElegida, setMonedaElegida] = useState<string | null>(null)
   const moneda = monedaElegida ?? String(catalogos?.moneda_por_defecto ?? '')
@@ -264,6 +266,10 @@ function CargarOferta({
         setPrecios((p) => ({
           ...p,
           ...Object.fromEntries(r.lineas.map((l) => [l.pedido_proveedor_linea_id, String(l.precio_unitario).replace('.', ',')])),
+        }))
+        setPlazos((p) => ({
+          ...p,
+          ...Object.fromEntries(r.lineas.filter((l) => l.plazo).map((l) => [l.pedido_proveedor_linea_id, l.plazo as string])),
         }))
       }
       if (r.moneda_id) setMonedaElegida(String(r.moneda_id))
@@ -310,6 +316,7 @@ function CargarOferta({
         lineas: pedido.lineas.map((l) => ({
           pedido_proveedor_linea_id: l.id,
           precio_unitario: num(precios[l.id] ?? ''),
+          plazo: plazos[l.id]?.trim() || null,
         })),
       })
       onCreada(oferta.id)
@@ -367,6 +374,8 @@ function CargarOferta({
               <th className="px-3 py-2 font-semibold">Renglón</th>
               <th className="px-3 py-2 text-right font-semibold">Cantidad</th>
               <th className="px-3 py-2 text-right font-semibold">Precio unitario</th>
+              <th className="px-3 py-2 text-right font-semibold">Importe</th>
+              <th className="px-3 py-2 font-semibold">Plazo de este ítem</th>
             </tr>
           </thead>
           <tbody>
@@ -391,13 +400,27 @@ function CargarOferta({
                     className="h-[32px] w-28 rounded-[6px] border border-line-strong px-2 text-right text-[12.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand-50"
                   />
                 </td>
+                <td className="px-3 py-2 text-right text-muted">
+                  {num(precios[l.id] ?? '') != null && l.cantidad != null ? plata((num(precios[l.id] ?? '') ?? 0) * l.cantidad) : '—'}
+                </td>
+                <td className="px-3 py-2">
+                  <input
+                    value={plazos[l.id] ?? ''}
+                    onChange={(e) => setPlazos((p) => ({ ...p, [l.id]: e.target.value }))}
+                    maxLength={60}
+                    placeholder="el general"
+                    aria-label="Plazo de este ítem"
+                    className="h-[32px] w-32 rounded-[6px] border border-line-strong px-2 text-[12.5px] outline-none focus:border-brand focus:ring-4 focus:ring-brand-50"
+                  />
+                </td>
               </tr>
             ))}
           </tbody>
           <tfoot>
             <tr className="border-t border-line-strong bg-app">
-              <td className="px-3 py-2 font-semibold text-ink" colSpan={2}>Total estimado</td>
+              <td className="px-3 py-2 font-semibold text-ink" colSpan={3}>Total estimado</td>
               <td className="px-3 py-2 text-right font-semibold text-ink">{plata(total)}</td>
+              <td />
             </tr>
           </tfoot>
         </table>
@@ -548,6 +571,7 @@ function CorreoAlProveedor({ pedido, onCambio }: { pedido: Pedido; onCambio: (p:
             onClick={() =>
               setBorrador({
                 medidas: pedido.medidas,
+                idioma: pedido.idioma,
                 para: pedido.enviado_a ?? '',
                 asunto: pedido.correo_asunto ?? pedido.correo_propuesto[pedido.medidas].asunto,
                 cuerpo: pedido.correo_cuerpo ?? pedido.correo_propuesto[pedido.medidas].cuerpo,

@@ -84,13 +84,19 @@ class PedidoProveedorController extends Controller
             'consulta_id' => ['nullable', 'integer', 'exists:consultas,id'],
             'observaciones' => ['nullable', 'string'],
             'enviar' => ['boolean'],
+            // Qué renglones de la cotización van a cada proveedor: a uno todo el
+            // proyecto, a otro solo los caños (Roberto, 28-12-2026). Sin esto, todos.
+            'lineas_por_empresa' => ['nullable', 'array'],
+            'lineas_por_empresa.*' => ['array'],
+            'lineas_por_empresa.*.*' => ['integer'],
+            'idioma' => ['nullable', Rule::in(['es', 'en'])],
         ], [
             'empresa_ids.required' => 'Elegí al menos un proveedor.',
         ]);
 
         // Todos o ninguno: si un proveedor no sirve, no quedan pedidos sueltos.
         $pedidos = DB::transaction(fn () => collect($datos['empresa_ids'])
-            ->map(fn ($id) => $this->crear([...$datos, 'empresa_id' => $id], $request->user()->id)));
+            ->map(fn ($id) => $this->crear([...$datos, 'empresa_id' => $id, 'solo_lineas' => $datos['lineas_por_empresa'][$id] ?? null], $request->user()->id)));
 
         if ($request->boolean('enviar')) {
             $pedidos->each(fn (PedidoProveedor $p) => $this->mandar($p, null, $request->user()));
@@ -186,6 +192,11 @@ class PedidoProveedorController extends Controller
         $lineas = $datos['lineas'] ?? [];
         if (! $lineas && ! empty($datos['consulta_id'])) {
             $lineas = $this->lineasDeConsulta((int) $datos['consulta_id']);
+
+            if (isset($datos['solo_lineas'])) {
+                $lineas = array_values(array_filter($lineas, fn ($l) => in_array($l['consulta_linea_id'], $datos['solo_lineas'], true)));
+                abort_if($lineas === [], 422, "Para {$proveedor->nombre} no quedó ningún renglón elegido.");
+            }
         }
 
         foreach (array_values($lineas) as $i => $l) {

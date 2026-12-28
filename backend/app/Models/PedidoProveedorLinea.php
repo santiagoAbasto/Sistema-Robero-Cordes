@@ -88,7 +88,38 @@ class PedidoProveedorLinea extends Model
      * Los renglones viejos traen todo en la descripción ("2 UN HASTELLOY ... 63.5 X 22 MM")
      * y no tienen medidas cargadas: ahí va la descripción sola, para no repetirlo.
      */
-    public function textoParaProveedor(string $sistema = 'mm'): string
+    /**
+     * Las palabras del catálogo que van en el renglón, en inglés.
+     * shortcut: un diccionario de lo más común; lo que no está queda en castellano y se corrige en el correo antes de mandar.
+     */
+    private const EN_INGLES = [
+        'ACERO INOXIDABLE' => 'Stainless steel', 'ACERO' => 'Steel', 'ALUMINIO' => 'Aluminum', 'BRONCE' => 'Bronze',
+        'COBRE' => 'Copper', 'LATON' => 'Brass', 'LATÓN' => 'Brass', 'TITANIO' => 'Titanium', 'NIQUEL' => 'Nickel', 'NÍQUEL' => 'Nickel',
+        'BARRA REDONDA' => 'Round bar', 'BARRA CUADRADA' => 'Square bar', 'BARRA HEXAGONAL' => 'Hex bar', 'BARRA' => 'Bar',
+        'PLANCHUELA' => 'Flat bar', 'CHAPA' => 'Plate', 'CAÑO' => 'Pipe', 'TUBO' => 'Tube', 'BRIDA' => 'Flange',
+        'CODO' => 'Elbow', 'REDUCCION' => 'Reducer', 'REDUCCIÓN' => 'Reducer', 'CONCENTRICA' => 'concentric', 'CONCÉNTRICA' => 'concentric',
+        'EXCENTRICA' => 'eccentric', 'EXCÉNTRICA' => 'eccentric', 'TAPA' => 'Cap', 'ALAMBRE' => 'Wire', 'ANGULO' => 'Angle', 'ÁNGULO' => 'Angle',
+        'SIN COSTURA' => 'seamless', 'CON COSTURA' => 'welded', 'TRAMO' => 'length', 'TRAMOS' => 'lengths', 'UNIDADES' => 'pcs',
+    ];
+
+    public function textoParaProveedor(string $sistema = 'mm', string $idioma = 'es'): string
+    {
+        $texto = $this->textoEnCastellano($sistema);
+        if ($idioma !== 'en') {
+            return $texto;
+        }
+
+        // Las frases largas primero: "ACERO INOXIDABLE" antes que "ACERO".
+        $palabras = self::EN_INGLES;
+        uksort($palabras, fn ($a, $b) => mb_strlen($b) <=> mb_strlen($a));
+        foreach ($palabras as $es => $en) {
+            $texto = preg_replace('/(?<!\\p{L})'.preg_quote($es, '/').'(?!\\p{L})/iu', $en, $texto);
+        }
+
+        return $texto;
+    }
+
+    private function textoEnCastellano(string $sistema): string
     {
         $cantidad = $this->cantidad !== null
             ? trim(rtrim(rtrim(number_format((float) $this->cantidad, 2, ',', '.'), '0'), ',').' '.($this->unidad?->codigo ?? ''))
