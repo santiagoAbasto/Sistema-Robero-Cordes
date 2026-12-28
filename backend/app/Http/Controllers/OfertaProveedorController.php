@@ -25,7 +25,7 @@ use Illuminate\Support\Str;
 class OfertaProveedorController extends Controller
 {
     private const RELACIONES = [
-        'pedido.proveedor', 'pedido.consulta', 'moneda', 'usuario',
+        'pedido.proveedor', 'pedido.consulta.empresa', 'moneda', 'usuario',
         'lineas.pedidoLinea.material', 'lineas.pedidoLinea.forma', 'lineas.pedidoLinea.unidad',
     ];
 
@@ -33,7 +33,7 @@ class OfertaProveedorController extends Controller
     {
         $ofertas = OfertaProveedor::query()
             ->when($request->query('pedido_proveedor_id'), fn ($q, $v) => $q->where('pedido_proveedor_id', $v))
-            ->with(['pedido.proveedor', 'pedido.consulta', 'moneda', 'usuario'])
+            ->with(['pedido.proveedor', 'pedido.consulta.empresa', 'moneda', 'usuario'])
             ->withCount('lineas')
             ->orderByDesc('fecha')->orderByDesc('id')
             ->paginate((int) $request->query('por_pagina', 25));

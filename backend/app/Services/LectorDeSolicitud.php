@@ -312,8 +312,16 @@ class LectorDeSolicitud
             }
         }
         $numeros = array_map(fn ($x) => (int) $x['item'], array_values($items));
+        if (count($numeros) >= 3 && $numeros === range(1, count($numeros))) {
+            return $items;
+        }
 
-        return count($numeros) >= 3 && $numeros === range(1, count($numeros)) ? $items : [];
+        // Solo algunos ítems de la lista (1, 3, 4…): vale el renglón que además dice cuántas, al final
+        // («4 Brida WN… 2 unidades») o pegado al ítem («9 4 unid…»). Si no, el número es la cantidad.
+        $cuantas = '(?:unidades|unidad|unid\.?|u\.|un|piezas?|pzas?\.?)';
+
+        return array_filter($items, fn ($x) => preg_match('/\d\s*'.$cuantas.'\s*\.?\s*$/iu', $x['resto'])
+            || preg_match('/^\d+(?:[.,]\d+)?\s*'.$cuantas.'\s/iu', $x['resto']));
     }
 
     /**

@@ -76,6 +76,7 @@ export default function OfertaProveedor() {
               <Link to={`/consultas/${o.consulta_id}`} className="font-semibold text-brand-600 hover:underline">
                 {o.consulta_numero ?? `#${o.consulta_id}`}
               </Link>
+              {o.cliente && ` · ${o.cliente}`}
             </span>
           )}
           {o.usuario && <span>Cargada por {o.usuario}</span>}

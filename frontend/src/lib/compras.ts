@@ -162,6 +162,8 @@ export type OfertaProveedorLista = {
   proveedor: string | null
   consulta_id: number | null
   consulta_numero: string | null
+  /** El cliente de la cotización: de qué proyecto es la oferta. */
+  cliente?: string | null
   fecha: string | null
   moneda: string | null
   validez_dias: number | null

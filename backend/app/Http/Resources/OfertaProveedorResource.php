@@ -16,6 +16,8 @@ class OfertaProveedorResource extends JsonResource
             'proveedor' => $this->pedido?->proveedor?->nombre,
             'consulta_id' => $this->pedido?->consulta_id,
             'consulta_numero' => $this->pedido?->consulta?->numero,
+            // De qué proyecto es: el cliente de la cotización.
+            'cliente' => $this->pedido?->consulta?->empresa?->nombre,
             'fecha' => optional($this->fecha)->format('Y-m-d'),
             'moneda' => $this->moneda?->simbolo(),
             'validez_dias' => $this->validez_dias,

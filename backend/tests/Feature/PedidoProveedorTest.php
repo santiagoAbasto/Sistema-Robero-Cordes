@@ -232,6 +232,8 @@ class PedidoProveedorTest extends TestCase
             'lineas' => [['pedido_proveedor_linea_id' => $pedido->lineas[0]->id, 'precio_unitario' => 1185, 'plazo' => 'en stock']],
         ])->assertSuccessful();
         $this->assertSame('en stock', $oferta->json('data.lineas.0.plazo'));
+        // De qué proyecto es: el cliente de la cotización.
+        $this->assertSame('Cliente Ejemplo SA', $oferta->json('data.cliente'));
         $this->assertNull($oferta->json('data.lineas.1.plazo'));
         $items = $this->getJson('/api/ofertas-proveedor/comparador?consulta_id='.$pedido->consulta_id)->assertSuccessful()->json('items');
         $this->assertSame('en stock', collect($items)->firstWhere('consulta_linea_id', $pedido->lineas[0]->consulta_linea_id)['precios'][$oferta->json('data.id')]['plazo']);
