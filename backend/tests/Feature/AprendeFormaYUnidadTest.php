@@ -15,6 +15,7 @@ use App\Services\LectorDeSolicitud;
 use Database\Seeders\CalculadoraSeeder;
 use Database\Seeders\CatalogosSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Http;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -234,5 +235,29 @@ class AprendeFormaYUnidadTest extends TestCase
         $this->assertSame([1, 1], [$r['lineas'], $r['corregidas']]);
         $this->assertSame(['INCO 600 → INCONEL 600'], $r['alias']);
         $this->assertSame($inconel600, $this->leer($texto)['material_id']);
+    }
+
+    /** El equipo reordena las líneas antes de guardar: cada renglón se compara con la suya, no con la del mismo lugar. */
+    public function test_empareja_cada_renglon_con_su_linea_aunque_las_reordenen(): void
+    {
+        $un = $this->id(Unidad::class, 'codigo', 'UN');
+        $texto = "Cotizar:\n3 UN BARRA INCONEL 625 Ø 20\n2 UN CHAPA INCONEL 600 5 X 1000 X 2000\nBARRA INCONEL 600 Ø 30";
+        $leidas = (new LectorDeSolicitud)->interpretar($texto)['lineas'];
+        $this->assertCount(3, $leidas);
+        LecturaDePedido::create(['usuario_id' => $this->user->id, 'texto' => $texto, 'lineas' => $leidas])
+            ->forceFill(['created_at' => now()->subHours(2)])->save();
+        $consulta = Empresa::create(['nombre' => 'Cliente Ejemplo SA'])->consultas()->create([
+            'tipo' => 'Cotizacion', 'fecha' => now()->toDateString(), 'usuario_id' => $this->user->id, 'solicitud_texto' => $texto,
+        ]);
+        // Guardadas en otro orden y tal cual se leyeron; la que no dice cantidad, con el 1 UN de la pantalla.
+        foreach ([2, 0, 1] as $orden => $i) {
+            $consulta->lineas()->create([...Arr::only($leidas[$i], ['material_id', 'forma_id', 'diametro_mm', 'espesor_mm', 'ancho_mm', 'largo_mm']),
+                'orden' => $orden, 'descripcion' => "Línea rearmada {$i}",
+                'cantidad' => $leidas[$i]['cantidad'] ?? 1, 'unidad_venta_id' => $leidas[$i]['unidad_venta_id'] ?? $un]);
+        }
+
+        $r = app(AprendizajeDePedidos::class)->revisar();
+
+        $this->assertSame([3, 0], [$r['lineas'], $r['corregidas']]);
     }
 }

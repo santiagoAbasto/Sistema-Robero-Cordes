@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -35,6 +36,12 @@ class Material extends Model
         return static::query()->get(['id', 'nombre'])
             ->filter(fn (self $m) => static::noSeUsa($m->nombre))
             ->pluck('id')->all();
+    }
+
+    /** Los que puede proponer un lector de pedidos: activos y sin la marca de no usar en el nombre. */
+    public function scopeQueSeUsan(Builder $q): Builder
+    {
+        return $q->where('materiales.activo', true)->whereNotIn('materiales.id', static::idsQueNoSeUsan());
     }
 
     public function alias(): HasMany
