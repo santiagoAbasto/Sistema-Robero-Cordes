@@ -173,4 +173,32 @@ class AprendeFormaYUnidadTest extends TestCase
             ->expectsOutputToContain('Aprendido: nada todavía')
             ->assertSuccessful();
     }
+
+    /** Las lecturas revisadas antes de emparejar por lugar quedaron como no guardadas: se repasan. */
+    public function test_repasar_aprende_de_lecturas_que_quedaron_sin_emparejar(): void
+    {
+        config(['services.openai.key' => 'clave-de-prueba', 'services.openai.url' => 'https://ia.test/v1']);
+        Http::fake(['ia.test/*' => Http::response(['choices' => [['message' => ['content' => '{"texto": "SOLERA"}']]]])]);
+        $inconel = $this->id(Material::class, 'nombre', 'INCONEL 625');
+        $texto = "Hola, cotizame:\n3 UN SOLERA INCONEL 625 5 X 40 X 2000 MM";
+        $vieja = ['revisada_el' => now()->subDay(), 'resultado' => ['guardada' => false, 'lineas' => []]];
+        LecturaDePedido::create(['usuario_id' => $this->user->id, 'texto' => $texto, 'lineas' => [
+            ['descripcion' => '3 UN SOLERA INCONEL 625 5 X 40 X 2000 MM', 'material_id' => $inconel, 'forma_id' => null, 'cantidad' => 3],
+        ], ...$vieja])->forceFill(['created_at' => now()->subDays(2)])->save();
+        LecturaDePedido::create(['usuario_id' => $this->user->id, 'texto' => 'Una búsqueda que nadie guardó', 'lineas' => [
+            ['descripcion' => 'alambre trenzado'],
+        ], ...$vieja])->forceFill(['created_at' => now()->subDays(2)])->save();
+        $consulta = Empresa::create(['nombre' => 'Cliente Ejemplo SA'])->consultas()->create([
+            'tipo' => 'Cotizacion', 'fecha' => now()->toDateString(), 'usuario_id' => $this->user->id, 'solicitud_texto' => $texto,
+        ]);
+        $consulta->lineas()->create(['orden' => 1, 'descripcion' => 'INCONEL 625 PLANCHUELA', 'material_id' => $inconel,
+            'forma_id' => $this->id(Forma::class, 'nombre', 'PLANCHUELA'), 'cantidad' => 3]);
+
+        $this->artisan('ia:aprender', ['--repasar' => true])
+            ->expectsOutputToContain('Lecturas sin emparejar que se vuelven a comparar: 2.')
+            ->expectsOutputToContain('Aprendí: SOLERA → PLANCHUELA')
+            ->expectsOutputToContain('1 línea · «Una búsqueda que nadie guardó» · ninguna cotización guardó este pedido')
+            ->assertSuccessful();
+        $this->assertSame(1, LecturaDePedido::get()->filter(fn ($l) => $l->resultado['guardada'] ?? false)->count());
+    }
 }

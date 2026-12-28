@@ -10,11 +10,21 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 // La lectura de pedidos aprende de lo que se corrige a mano: compara lo que propuso con lo guardado.
-Artisan::command('ia:aprender {--minutos=30 : cuánto esperar a que la persona guarde}', function (AprendizajeDePedidos $aprendizaje) {
+Artisan::command('ia:aprender {--minutos=30 : cuánto esperar a que la persona guarde} {--repasar : vuelve a comparar las lecturas sin emparejar y dice por qué}', function (AprendizajeDePedidos $aprendizaje) {
+    if ($this->option('repasar')) {
+        $this->line('Lecturas sin emparejar que se vuelven a comparar: '.$aprendizaje->repasar().'.');
+    }
     $r = $aprendizaje->revisar((int) $this->option('minutos'));
     $this->info("Lecturas revisadas: {$r['revisadas']} · líneas comparadas: {$r['lineas']} · corregidas a mano: {$r['corregidas']}");
     foreach ($r['alias'] as $alias) {
         $this->line("Aprendí: {$alias}");
+    }
+
+    if ($this->option('repasar')) {
+        foreach ($aprendizaje->sinEmparejar() as $d) {
+            $this->line("Sin emparejar: {$d['fecha']} · ".($d['quien'] ?? '?').' · '.($d['lineas'] === 1 ? '1 línea' : "{$d['lineas']} líneas")." · «{$d['pedido']}» · "
+                .($d['cotizaciones'] ? 'guardado en '.implode('; ', $d['cotizaciones']) : 'ninguna cotización guardó este pedido'));
+        }
     }
 
     // Cada lectura nueva ya revisa lo pendiente: un 0 arriba es lo normal. Esto es lo acumulado.
