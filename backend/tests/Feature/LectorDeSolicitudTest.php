@@ -722,4 +722,15 @@ class LectorDeSolicitudTest extends TestCase
         $this->assertEqualsWithDelta(3340, $l['largo_mm'], 0.01);
         $this->assertNull($l['espesor_mm'], 'sin "pared" escrito, no se inventa espesor');
     }
+
+    /** Un material marcado «NO USAR» en el nombre sigue activo en el catálogo, pero ningún lector lo propone. */
+    public function test_no_propone_un_material_marcado_no_usar(): void
+    {
+        $noUsar = Material::create(['nombre' => 'Acero Duplex S32205 NO USAR', 'activo' => true])->id;
+        $bueno = Material::create(['nombre' => 'Acero Duplex 2205', 'activo' => true])->id;
+        $this->assertNotSame($noUsar, $this->leer('3 UN BARRA DUPLEX S32205 Ø 25')['material_id']);
+        // Ni por un alias que apunte a él.
+        MaterialAlias::create(['material_id' => $noUsar, 'alias' => 'S32205 VIEJO']);
+        $this->assertNotSame($noUsar, $this->leer('3 UN BARRA S32205 VIEJO Ø 25')['material_id']);
+    }
 }

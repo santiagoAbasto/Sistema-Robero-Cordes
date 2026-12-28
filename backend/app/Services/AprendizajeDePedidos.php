@@ -92,9 +92,10 @@ class AprendizajeDePedidos
             $comparadas = [];
             $consultaId = null;
 
+            $enSuLugar = $this->lineasEnSuLugar($lectura);
             foreach ($lectura->lineas as $posicion => $propuesta) {
                 $final = $this->lineaGuardada($lectura, (string) ($propuesta['descripcion'] ?? ''))
-                    ?? $this->lineaEnSuLugar($lectura, (int) $posicion);
+                    ?? ($enSuLugar[$posicion] ?? null);
                 if (! $final) {
                     continue;
                 }
@@ -265,18 +266,23 @@ class AprendizajeDePedidos
     }
 
     /**
-     * La pantalla guarda la descripción rearmada ("Acero AISI 304 PLANCHUELA"), no el renglón
-     * que se pegó: se busca la cotización que guardó ese mismo pedido y la línea en el mismo lugar.
-     * Si agregaron o sacaron líneas, el lugar ya no dice cuál es cuál: ante la duda, no se aprende.
+     * La pantalla guarda la descripción rearmada ("Acero AISI 304 PLANCHUELA"), no el renglón que se pegó:
+     * se busca la cotización que guardó ese mismo pedido, con la misma cantidad de líneas. Cada renglón va
+     * con la línea que más se le parece, no con la del mismo lugar: el equipo reordena (en la VM una tabla
+     * de 9 barras quedó agrupada por material y cada renglón se comparaba con otra barra). Se parece por las
+     * medidas, la cantidad y el grado del material que el renglón escribe, y la forma y el material leídos;
+     * ante un empate, la del mismo lugar. Si agregaron o sacaron líneas: ante la duda, no se aprende.
+     *
+     * @return array<int, ConsultaLinea> posición del renglón => línea guardada
      */
-    private function lineaEnSuLugar(LecturaDePedido $lectura, int $posicion): ?ConsultaLinea
+    private function lineasEnSuLugar(LecturaDePedido $lectura): array
     {
         $texto = preg_replace('/\s+/u', ' ', trim((string) $lectura->texto));
         if ($texto === '') {
-            return null;
+            return [];
         }
 
-        $lineas = ConsultaLinea::with('consulta:id,solicitud_texto')
+        $guardadas = ConsultaLinea::with('consulta:id,solicitud_texto', 'material:id,nombre')
             ->whereNull('alternativa_de_id')
             ->whereBetween('created_at', [$lectura->created_at, $lectura->created_at->copy()->addDays(self::DIAS_PARA_GUARDAR)])
             ->whereHas('consulta', fn ($c) => $c->whereNotNull('solicitud_texto')
@@ -285,16 +291,83 @@ class AprendizajeDePedidos
             ->get()
             ->filter(fn ($l) => preg_replace('/\s+/u', ' ', trim((string) $l->consulta?->solicitud_texto)) === $texto)
             ->groupBy('consulta_id')
-            ->first(fn ($deUna) => $deUna->count() === count($lectura->lineas));
+            ->first(fn ($deUna) => $deUna->count() === count($lectura->lineas))
+            ?->values();
+        if (! $guardadas) {
+            return [];
+        }
 
-        return $lineas?->values()->get($posicion);
+        $pares = [];
+        foreach (array_values($lectura->lineas) as $p => $propuesta) {
+            foreach ($guardadas as $g => $linea) {
+                $pares[] = [$p, $g, $this->parecido($propuesta, $linea), abs($p - $g)];
+            }
+        }
+        usort($pares, fn ($a, $b) => [$b[2], $a[3]] <=> [$a[2], $b[3]]);
+
+        $elegidas = [];
+        $usadas = [];
+        foreach ($pares as [$p, $g, $puntos, $distancia]) {
+            // Sin nada en común, solo vale el mismo lugar.
+            if (isset($elegidas[$p]) || isset($usadas[$g]) || ($puntos === 0 && $distancia > 0)) {
+                continue;
+            }
+            $elegidas[$p] = $guardadas[$g];
+            $usadas[$g] = true;
+        }
+
+        return $elegidas;
+    }
+
+    /** Cuánto se parece un renglón leído a una línea guardada: lo que el renglón escribe y lo que se leyó de él. */
+    private function parecido(array $propuesta, ConsultaLinea $linea): int
+    {
+        $renglon = Str::upper(Str::ascii((string) ($propuesta['descripcion'] ?? '')));
+        $numeros = $this->numerosDe($renglon);
+        $escrito = fn (float $v) => collect($numeros)->contains(fn ($n) => abs($n - $v) <= max(0.06, $v * 0.01));
+
+        $puntos = collect([$linea->diametro_mm, $linea->espesor_mm, $linea->ancho_mm, $linea->largo_mm, $linea->cantidad, $linea->cantidad_pedida])
+            ->map(fn ($v) => (float) $v)->filter(fn ($v) => $v > 0)->unique()->filter($escrito)->count();
+        // El grado del material, si el renglón lo escribe: S32750, F60, 304.
+        $puntos += collect(preg_split('/[^A-Z0-9]+/', Str::upper(Str::ascii((string) $linea->material?->nombre)), -1, PREG_SPLIT_NO_EMPTY))
+            ->filter(fn ($t) => strlen($t) >= 2 && preg_match('/\d/', $t) && preg_match('/(?<![A-Z0-9])'.preg_quote($t, '/').'(?![A-Z0-9])/', $renglon))
+            ->count();
+        foreach (['forma_id', 'material_id'] as $campo) {
+            $puntos += (int) (! empty($propuesta[$campo]) && (int) $propuesta[$campo] === (int) $linea->{$campo});
+        }
+
+        return $puntos;
+    }
+
+    /** @return list<float> los números del renglón como los escribe el cliente: «141,3», «1.000» (mil o uno), «3 m» = 3000 mm */
+    private function numerosDe(string $renglon): array
+    {
+        preg_match_all('/(\d+(?:[.,]\d+)?)\s*(METROS?\b|MTRS?\b|MTS?\b|M\b)?/u', $renglon, $hallados, PREG_SET_ORDER);
+        $numeros = [];
+        foreach ($hallados as $h) {
+            $numeros[] = $valor = (float) str_replace(',', '.', $h[1]);
+            if (preg_match('/^\d+\.\d{3}$/', $h[1])) {
+                $numeros[] = (float) str_replace('.', '', $h[1]);
+            }
+            if (($h[2] ?? '') !== '') {
+                $numeros[] = $valor * 1000;
+            }
+        }
+
+        return $numeros;
     }
 
     /** @return list<string> los campos que la persona tuvo que cambiar */
     private function camposCorregidos(array $propuesta, array $pedido): array
     {
+        // El cliente no dijo cuántas: el 1 UN que queda es el de la pantalla, no una corrección.
+        $sinDecir = ['cantidad' => 1.0, 'unidad_venta_id' => (float) Unidad::where('codigo', 'UN')->value('id')];
+
         $mal = [];
         foreach ($pedido as $campo => $b) {
+            if (($propuesta[$campo] ?? null) === null && isset($sinDecir[$campo]) && (float) $b === $sinDecir[$campo]) {
+                continue;
+            }
             // Con un rango de largo, el largo guardado es el promedio: no se compara.
             if ($campo === 'largo_mm' && ($propuesta['largo_min_mm'] ?? null) !== null) {
                 continue;

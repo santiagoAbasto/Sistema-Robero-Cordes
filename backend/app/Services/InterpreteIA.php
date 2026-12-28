@@ -277,7 +277,7 @@ class InterpreteIA
 
     private function preguntarALaIA(string $texto): ?array
     {
-        $materiales = Material::where('activo', true)->pluck('nombre')->all();
+        $materiales = Material::queSeUsan()->pluck('nombre')->all();
         $formas = Forma::where('activo', true)->pluck('nombre')->all();
         $unidades = Unidad::where('activo', true)->pluck('codigo')->all();
 
@@ -418,7 +418,7 @@ class InterpreteIA
     /** Pasa los nombres que devolvió la IA a los ids del sistema. */
     private function aLineasDelSistema(array $crudas): array
     {
-        $materiales = Material::with('alias')->where('activo', true)->get();
+        $materiales = Material::with('alias')->queSeUsan()->get();
         $formas = Forma::where('activo', true)->get();
         $unidades = Unidad::where('activo', true)->get();
 

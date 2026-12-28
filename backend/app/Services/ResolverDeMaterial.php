@@ -73,7 +73,7 @@ class ResolverDeMaterial implements ResuelveMaterial
 
         $pares = [];
 
-        foreach (Material::where('activo', true)->pluck('nombre', 'id') as $id => $nombre) {
+        foreach (Material::queSeUsan()->pluck('nombre', 'id') as $id => $nombre) {
             $norm = Texto::normalizar((string) $nombre);
             if ($norm !== '') {
                 $pares[] = ['id' => (int) $id, 'norm' => $norm];
@@ -84,6 +84,7 @@ class ResolverDeMaterial implements ResuelveMaterial
             MaterialAlias::query()
                 ->join('materiales', 'materiales.id', '=', 'material_alias.material_id')
                 ->where('materiales.activo', true)
+                ->whereNotIn('materiales.id', Material::idsQueNoSeUsan())
                 ->get(['material_alias.alias', 'material_alias.material_id']) as $a
         ) {
             $norm = Texto::normalizar((string) $a->alias);

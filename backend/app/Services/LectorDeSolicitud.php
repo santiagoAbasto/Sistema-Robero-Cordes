@@ -137,7 +137,7 @@ class LectorDeSolicitud
 
     public function interpretar(string $texto): array
     {
-        $materiales = Material::with('alias')->where('activo', true)->get();
+        $materiales = Material::with('alias')->queSeUsan()->get();
         $formas = Forma::where('activo', true)->get();
         $unidades = Unidad::where('activo', true)->get();
 
@@ -809,9 +809,9 @@ class LectorDeSolicitud
 
         $this->buscadorDeMaterial = new EnlazadorDeLineas(
             [
-                ...Material::query()->where('activo', true)->get(['id', 'nombre'])
+                ...Material::queSeUsan()->get(['id', 'nombre'])
                     ->map(fn ($m) => [$m->id, $m->nombre])->all(),
-                ...MaterialAlias::query()->get(['material_id', 'alias'])
+                ...MaterialAlias::whereNotIn('material_id', Material::idsQueNoSeUsan())->get(['material_id', 'alias'])
                     ->map(fn ($a) => [$a->material_id, $a->alias, true])->all(),
             ],
             material: true,
