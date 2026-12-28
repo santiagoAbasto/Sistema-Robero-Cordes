@@ -119,8 +119,10 @@ class LectorDeOferta
                 $precio = null;
             }
 
+            $plazoItem = is_string($cruda['plazo'] ?? null) && filled(trim($cruda['plazo'])) ? mb_substr(trim($cruda['plazo']), 0, 60) : null;
+
             if ($precio !== null && $precio >= 0) {
-                $propuestas[] = ['pedido_proveedor_linea_id' => $linea->id, 'precio_unitario' => $precio];
+                $propuestas[] = ['pedido_proveedor_linea_id' => $linea->id, 'precio_unitario' => $precio, 'plazo' => $plazoItem];
             }
         }
 
@@ -205,7 +207,7 @@ class LectorDeOferta
             .'Te paso su respuesta. Devolve SOLO un JSON con estas claves: '
             .'moneda ("dolares", "pesos", "euros" o null), validez_dias (numero de dias o null), '
             .'plazo_entrega (texto corto tal como lo escribe, o null), '
-            .'lineas: lista de {renglon, precio_unitario, importe}. renglon es el numero de la lista de arriba (emparejalo por material y medida aunque el proveedor escriba en pulgadas, en otro orden o con otras palabras). '
+            .'lineas: lista de {renglon, precio_unitario, importe, plazo}. plazo es el plazo de entrega de ese renglon si el proveedor lo da aparte (texto corto tal como lo escribe, o null). renglon es el numero de la lista de arriba (emparejalo por material y medida aunque el proveedor escriba en pulgadas, en otro orden o con otras palabras). '
             .'precio_unitario es el precio por unidad tal como esta escrito; si para ese renglon solo figura el total, '
             .'pone precio_unitario null y el total en importe. '
             .'Si un renglon no tiene precio, no lo pongas. Los precios van como numero JSON, sin separador de miles '

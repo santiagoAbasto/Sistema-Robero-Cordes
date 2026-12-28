@@ -94,9 +94,22 @@ export interface LineaPedida {
   caracteristicas: string | null
 }
 
+/** La norma de material que nombra el renglón y si alcanza para cotizar (SA-790 a secas no alcanza). */
+export interface NormaDelRenglon {
+  texto: string
+  grado: string | null
+  comun: string | null
+  falta: boolean
+  /** Qué pedirle al cliente cuando falta el grado. */
+  pedir: string | null
+}
+
 export interface ConsultaLinea {
   id: number
   orden: number
+  /** El renglón como lo escribió el cliente. No se imprime. */
+  renglon_cliente?: string | null
+  norma?: NormaDelRenglon | null
   material: string | null
   material_id: number | null
   forma: string | null
@@ -300,6 +313,8 @@ export interface Consulta {
   compra?: { parcial: boolean; compradas: number; total: number; importe: number | null } | null
   /** Los comprobantes de la compra, uno por renglón. */
   comprobantes?: Comprobante[]
+  /** Lo que mandó el cliente: su pedido, su orden de compra. */
+  archivos?: ArchivoDelCliente[]
   juego_condiciones: JuegoDeCondiciones | null
   condiciones?: CondicionDeCotizacion[]
   observaciones?: Observacion[]
@@ -432,9 +447,17 @@ export interface CalculoDePeso {
   unidad_resultado: string
 }
 
+export interface ArchivoDelCliente {
+  id: number
+  nombre: string
+  fecha: string | null
+}
+
 export interface Comprobante {
   id: number
   tipo: string
+  /** A, CrA (Crédito A) o B: cada una tiene su numerador. */
+  letra: string | null
   numero: string | null
   fecha: string | null
   nota: string | null
@@ -555,8 +578,10 @@ export interface LineaInterpretada {
    * reconocer. Sirve para abrir el bloque amarillo con sus medidas por campo.
    */
   pedido_forma?: string | null
-  /** Falso cuando no se reconoció el material: hay que mirarlo antes de mandar. */
+  /** Arranca siempre igual: si se cotiza distinto lo decide el equipo. */
   igual_a_lo_pedido: boolean
+  /** La norma que nombra el renglón, si nombra una. */
+  norma?: NormaDelRenglon
   /** Con o sin costura, la norma: lo que ya venía escrito en el renglón. */
   caracteristicas?: string | null
   /** Su número de ítem ("Posición 10" en la tabla del cliente): sale impreso como "Su item". */

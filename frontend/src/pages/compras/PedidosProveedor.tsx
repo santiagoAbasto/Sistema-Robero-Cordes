@@ -11,7 +11,7 @@ import {
   SinResultados,
 } from '../../components/ui'
 import Paginador from '../../components/Paginador'
-import { fecha as fmtFecha, mensajeDeError, useCarga } from '../../lib/indice'
+import { fecha as fmtFecha, mensajeDeError, traerConsulta, useCarga } from '../../lib/indice'
 import {
   crearPedidosVarios,
   enviarPedido,
@@ -156,6 +156,8 @@ function NuevoPedido({
   const [elegidos, setElegidos] = useState<number[]>([])
   const [consultaId, setConsultaId] = useState(cotizacionInicial)
   const [observaciones, setObservaciones] = useState('')
+  // Qué renglones van a cada proveedor (línea => proveedores que NO la reciben). Vacío: todo a todos.
+  const [sacadas, setSacadas] = useState<Record<string, true>>({})
   const [creando, setCreando] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Creados y sin mandar todavía: el correo de cada uno, para revisarlo antes de mandar.
@@ -165,6 +167,20 @@ function NuevoPedido({
 
   // Todos los proveedores (una Empresa con relacion 'Proveedor'), con el mail de su ficha.
   const { datos: proveedores, cargando } = useCarga(() => listarProveedoresParaPedir(), [])
+  // Los renglones de la cotización, para elegir cuáles van a cada proveedor.
+  const nroCotizacion = consultaId.trim()
+  const { datos: cotizacion, error: errorCotizacion } = useCarga(
+    () => (nroCotizacion.length >= 3 ? traerConsulta(nroCotizacion) : Promise.resolve(null)),
+    [nroCotizacion],
+  )
+  const renglones = (cotizacion?.lineas ?? []).filter((l) => !l.quitada && !l.alternativa_de_id)
+  const conRenglones = renglones.length > 0 && elegidos.length > 0
+  const columnas = (proveedores ?? []).filter((p) => elegidos.includes(p.id))
+  const va = (lineaId: number, empresaId: number) => !sacadas[`${lineaId}-${empresaId}`]
+  function alternarRenglon(lineaId: number, empresaId: number) {
+    const k = `${lineaId}-${empresaId}`
+    setSacadas(({ [k]: estaba, ...resto }) => (estaba ? resto : { ...resto, [k]: true }))
+  }
   const plano = (t: string) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
   const visibles = (proveedores ?? []).filter((p) => plano(p.nombre).includes(plano(filtro.trim())))
   const todosVisiblesElegidos = visibles.length > 0 && visibles.every((p) => elegidos.includes(p.id))
@@ -187,9 +203,17 @@ function NuevoPedido({
     setCreando(true)
     setError(null)
     try {
+      const vacios = conRenglones ? elegidos.filter((e) => renglones.every((l) => !va(l.id, e))) : []
+      if (vacios.length > 0) {
+        const nombres = (proveedores ?? []).filter((p) => vacios.includes(p.id)).map((p) => p.nombre)
+        throw new Error(`A ${nombres.join(', ')} no le quedó ningún renglón: tildale al menos uno o sacalo de la lista.`)
+      }
       const creados = await crearPedidosVarios({
         empresa_ids: elegidos,
         consulta_id: consultaId.trim() ? Number(consultaId.trim()) : null,
+        lineas_por_empresa: conRenglones
+          ? Object.fromEntries(elegidos.map((e) => [e, renglones.filter((l) => va(l.id, e)).map((l) => l.id)]))
+          : undefined,
         observaciones: observaciones.trim() || undefined,
         enviar: false,
       })
@@ -371,6 +395,56 @@ function NuevoPedido({
           Se copian los renglones vigentes (material, forma, medidas y cantidad). Si lo dejás en blanco, el pedido queda sin renglones para cargarlos después.
         </p>
       </div>
+
+      {/*
+        Qué le pide a cada proveedor: a uno todo el proyecto, a otro solo los caños
+        (Roberto, 28-12-2026). Arranca todo tildado; se destilda lo que no le va.
+      */}
+      {errorCotizacion && nroCotizacion.length >= 3 && (
+        <p className="text-[11px] text-warning-ink">No encontramos la cotización {nroCotizacion}.</p>
+      )}
+      {conRenglones && (
+        <div className="flex flex-col gap-1.5">
+          <label className="text-[12px] font-semibold text-muted">Qué le pedís a cada uno</label>
+          <Aviso titulo="Ejemplo">
+            A un proveedor le pedís todo el proyecto y a otro solo los ítems 1 y 3: en la columna del segundo, destildá
+            los demás. A cada uno le llega un pedido con sus renglones.
+          </Aviso>
+          <div className="overflow-x-auto rounded-[7px] border border-line">
+            <table className="w-full text-[12px]">
+              <thead className="bg-app text-left text-muted">
+                <tr>
+                  <th className="px-3 py-2 font-semibold">Ítem</th>
+                  {columnas.map((p) => (
+                    <th key={p.id} className="px-3 py-2 text-center font-semibold">
+                      {p.nombre}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {renglones.map((l, i) => (
+                  <tr key={l.id} className="border-t border-line">
+                    <td className="px-3 py-2 text-ink">
+                      <span className="font-semibold">{i + 1}.</span> {l.descripcion}
+                    </td>
+                    {columnas.map((p) => (
+                      <td key={p.id} className="px-3 py-2 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label={`Pedirle el ítem ${i + 1} a ${p.nombre}`}
+                          checked={va(l.id, p.id)}
+                          onChange={() => alternarRenglon(l.id, p.id)}
+                        />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Observaciones */}
       <div className="flex flex-col gap-1.5">

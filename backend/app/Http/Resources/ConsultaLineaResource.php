@@ -35,6 +35,10 @@ class ConsultaLineaResource extends JsonResource
             'peso_kg' => $this->peso_kg,
             'calculo' => $this->calculo,
 
+            // El renglón como lo escribió el cliente y, si nombra una norma, si alcanza para cotizar.
+            'renglon_cliente' => $this->renglon_cliente,
+            'norma' => \App\Services\NormasDeMaterial::revisar($this->renglon_cliente),
+
             // el check
             'igual_a_lo_pedido' => $this->igual_a_lo_pedido,
             'motivo_cambio' => $this->motivo_cambio,

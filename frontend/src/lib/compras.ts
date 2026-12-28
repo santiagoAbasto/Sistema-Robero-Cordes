@@ -48,6 +48,9 @@ export type PedidoProveedor = PedidoProveedorLista & {
   medidas: Medidas
   /** El correo que arma el sistema en cada sistema de medidas; se edita antes de mandar. */
   correo_propuesto: Record<Medidas, { asunto: string; cuerpo: string }>
+  /** El mismo correo en inglés, para el exterior, y el idioma que se sugiere por el país del proveedor. */
+  correo_en: Record<Medidas, { asunto: string; cuerpo: string }>
+  idioma: Idioma
   lineas: LineaDePedido[]
 }
 
@@ -62,10 +65,14 @@ export async function listarProveedoresParaPedir() {
   return data.data
 }
 
+export type Idioma = 'es' | 'en'
+
 /** El mismo pedido a varios proveedores: uno por proveedor. Con enviar, sale el correo a cada uno. */
 export async function crearPedidosVarios(payload: {
   empresa_ids: number[]
   consulta_id?: number | null
+  /** Qué renglones de la cotización van a cada proveedor (por id de línea). Sin esto, todos a todos. */
+  lineas_por_empresa?: Record<number, number[]>
   observaciones?: string
   enviar: boolean
 }) {
@@ -93,7 +100,7 @@ export type LecturaDeRespuesta = {
   moneda_id: number | null
   validez_dias: number | null
   plazo_entrega: string | null
-  lineas: { pedido_proveedor_linea_id: number; precio_unitario: number }[]
+  lineas: { pedido_proveedor_linea_id: number; precio_unitario: number; plazo?: string | null }[]
   descartados: number
   aviso: string | null
   /** El archivo subido, ya guardado: va con la oferta al guardarla. */
@@ -174,6 +181,7 @@ export type LineaDeOferta = {
   medidas: string
   precio_unitario: number | null
   importe: number | null
+  plazo: string | null
 }
 
 export type OfertaProveedor = OfertaProveedorLista & {
@@ -220,7 +228,7 @@ export async function crearOferta(payload: {
   respuesta_original?: string
   respuesta_archivo?: string
   respuesta_archivo_nombre?: string
-  lineas: { pedido_proveedor_linea_id: number; precio_unitario: number | null }[]
+  lineas: { pedido_proveedor_linea_id: number; precio_unitario: number | null; plazo?: string | null }[]
 }) {
   const { data } = await api.post<{ data: OfertaProveedor }>('/ofertas-proveedor', payload)
 
@@ -262,7 +270,7 @@ export type ComparadorItem = {
   peso_kg: number | null
   /** Si el cliente lo compró (cotización vendida con líneas marcadas); null: no se sabe. */
   comprada: boolean | null
-  precios: Record<string, { precio_unitario: number | null; importe: number | null }>
+  precios: Record<string, { precio_unitario: number | null; importe: number | null; plazo: string | null }>
   mejor_oferta_id: number | null
 }
 

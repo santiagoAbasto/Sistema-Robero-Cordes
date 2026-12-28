@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { Boton, Chip } from '../../components/ui'
 import { AreaTexto, Lista, Texto } from '../../components/ui/form'
 import {
+  agregarArchivoDelCliente,
   agregarComprobante,
+  bajarArchivoDelCliente,
   borrarComprobante,
   cambiarEstadoConsulta,
   editarComprobante,
@@ -17,7 +19,7 @@ import {
   useCatalogos,
 } from '../../lib/indice'
 import type { DatosDeComprobante, DatosDeLaVenta as Datos } from '../../lib/indice'
-import type { Comprobante, ConsultaLinea, EstadoConsulta } from '../../types/indice'
+import type { ArchivoDelCliente, Comprobante, ConsultaLinea, EstadoConsulta } from '../../types/indice'
 
 /*
   "¿Cómo siguió?": el paso que faltaba después de mandarla (pedido del
@@ -65,6 +67,7 @@ type ConsultaQueSigue = {
   comentario_venta?: string | null
   lineas?: ConsultaLinea[]
   comprobantes?: Comprobante[]
+  archivos?: ArchivoDelCliente[]
 }
 
 /*
@@ -210,7 +213,80 @@ function CompraGuardada({
   )
 }
 
-const SIN_COMPROBANTE: DatosDeComprobante = { tipo: '', numero: '', fecha: '', nota: '', importe: '' }
+/**
+ * Los archivos que mandó el cliente —su pedido, su orden de compra— guardados
+ * con la cotización para abrirlos cuando haga falta (Roberto, 28-12-2026).
+ */
+function ArchivosDelCliente({
+  consulta,
+  onListo,
+  onError,
+}: {
+  consulta: ConsultaQueSigue
+  onListo: (mensaje: string) => void
+  onError: (mensaje: string) => void
+}) {
+  const [subiendo, setSubiendo] = useState(false)
+  const lista = consulta.archivos ?? []
+
+  async function subir(archivo: File | undefined) {
+    if (!archivo) return
+    setSubiendo(true)
+    try {
+      await agregarArchivoDelCliente(consulta.id, archivo)
+      onListo(`Listo: «${archivo.name}» quedó guardado con la cotización.`)
+    } catch (err) {
+      onError(mensajeDeError(err))
+    } finally {
+      setSubiendo(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-line pt-2.5">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <span className="text-[12px] font-semibold text-ink">Lo que mandó el cliente</span>
+        <label className="inline-flex cursor-pointer items-center rounded-[9px] border border-line-strong bg-white px-3 py-1.5 text-[12.5px] font-semibold text-ink hover:bg-app">
+          {subiendo ? 'Guardando…' : '+ Adjuntar su pedido u orden de compra'}
+          <input
+            type="file"
+            className="sr-only"
+            disabled={subiendo}
+            accept=".pdf,.doc,.docx,.xls,.xlsx,.xlsm,.csv,.txt,.jpg,.jpeg,.png,.msg,.eml"
+            onChange={(e) => {
+              subir(e.target.files?.[0])
+              e.target.value = ''
+            }}
+          />
+        </label>
+      </div>
+      {lista.length === 0 ? (
+        <p className="text-[11.5px] text-muted">PDF, Word, Excel, una foto o el mail: queda guardado acá para verlo cuando haga falta.</p>
+      ) : (
+        lista.map((a) => (
+          <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[7px] border border-line px-2.5 py-1.5 text-[12.5px]">
+            <span className="min-w-0 flex-1 truncate font-semibold text-ink">{a.nombre}</span>
+            <span className="text-muted">{a.fecha ? fmtFecha(a.fecha) : ''}</span>
+            <Boton variante="texto" onClick={() => bajarArchivoDelCliente(consulta.id, a).catch((e) => onError(mensajeDeError(e)))}>
+              Abrir
+            </Boton>
+          </div>
+        ))
+      )}
+    </div>
+  )
+}
+
+const SIN_COMPROBANTE: DatosDeComprobante = { tipo: '', letra: '', numero: '', fecha: '', nota: '', importe: '' }
+
+/** Facturas y notas llevan letra; cada una tiene su numerador (Roberto, 28-12-2026). */
+const LETRAS = [
+  { valor: 'A', texto: 'A' },
+  { valor: 'CrA', texto: 'Crédito A' },
+  { valor: 'B', texto: 'B' },
+]
+const llevaLetra = (tipo: string) => /^(factura|nota)/i.test(tipo)
+const nombreDeLetra = (letra: string | null) => LETRAS.find((l) => l.valor === letra)?.texto ?? ''
 
 /**
  * Los comprobantes de la compra, uno por renglón y sin tope: factura de
@@ -242,6 +318,7 @@ function Comprobantes({
       c
         ? {
             tipo: c.tipo,
+            letra: c.letra ?? '',
             numero: c.numero ?? '',
             fecha: c.fecha ?? '',
             nota: c.nota ?? '',
@@ -254,7 +331,7 @@ function Comprobantes({
   }
 
   async function guardar() {
-    if (!datos.tipo) {
+    if (!datos.tipo || (llevaLetra(datos.tipo) && !datos.letra)) {
       setIntentado(true)
       return
     }
@@ -306,7 +383,7 @@ function Comprobantes({
       {lista.map((c) =>
         abierto === c.id ? null : (
           <div key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[7px] border border-line px-2.5 py-1.5 text-[12.5px]">
-            <Chip tono="neutro">{c.tipo}</Chip>
+            <Chip tono="neutro">{c.letra ? `${c.tipo} ${nombreDeLetra(c.letra)}` : c.tipo}</Chip>
             <span className="font-semibold tabular-nums text-ink">{c.numero || 'sin número'}</span>
             <span className="text-muted">{c.fecha ? fmtFecha(c.fecha) : 'sin fecha'}</span>
             {c.importe !== null && <span className="font-semibold tabular-nums text-ink">{plata(c.importe)}</span>}
@@ -336,14 +413,25 @@ function Comprobantes({
 
       {abierto !== null && (
         <div className="flex flex-col gap-2.5 rounded-[7px] border border-brand-200 bg-[#f3f9fe] p-2.5">
-          <div className="grid items-end gap-3 sm:grid-cols-4">
+          <div className="grid items-end gap-3 sm:grid-cols-5">
             <Lista
               etiqueta="Tipo"
               value={datos.tipo}
-              onChange={(e) => setDatos({ ...datos, tipo: e.target.value })}
+              onChange={(e) => setDatos({ ...datos, tipo: e.target.value, letra: llevaLetra(e.target.value) ? datos.letra : '' })}
               opciones={opciones}
               error={intentado && !datos.tipo ? 'Elegí el tipo' : undefined}
             />
+            {llevaLetra(datos.tipo) ? (
+              <Lista
+                etiqueta="Letra"
+                value={datos.letra}
+                onChange={(e) => setDatos({ ...datos, letra: e.target.value })}
+                opciones={LETRAS}
+                error={intentado && !datos.letra ? 'Elegí A, Crédito A o B' : undefined}
+              />
+            ) : (
+              <span />
+            )}
             <Texto etiqueta="Número" placeholder="0001-00001234" value={datos.numero} onChange={(e) => setDatos({ ...datos, numero: e.target.value })} />
             <Texto etiqueta="Fecha" type="date" value={datos.fecha} onChange={(e) => setDatos({ ...datos, fecha: e.target.value })} />
             <Texto
@@ -570,6 +658,8 @@ export default function ComoSiguio({
           <Comprobantes consulta={consulta} onListo={onListo} onError={onError} />
         </>
       )}
+
+      {!corrigiendo && !elegido && <ArchivosDelCliente consulta={consulta} onListo={onListo} onError={onError} />}
 
       {elegido && (
         <div className="flex flex-col gap-3 border-t border-line pt-2.5">

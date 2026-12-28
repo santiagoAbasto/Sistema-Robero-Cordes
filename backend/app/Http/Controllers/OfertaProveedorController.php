@@ -126,6 +126,7 @@ class OfertaProveedorController extends Controller
                     ];
                 }
                 $items[$clid]['precios'][$of->id] = [
+                    'plazo' => $l->plazo,
                     'precio_unitario' => $l->precio_unitario !== null ? (float) $l->precio_unitario : null,
                     'importe' => $l->precio_unitario !== null ? (float) $l->cantidad * (float) $l->precio_unitario : null,
                 ];
@@ -226,7 +227,8 @@ class OfertaProveedorController extends Controller
                 $p['moneda'] ?? '',
                 $precio['precio_unitario'] ?? null,
                 $precio['importe'] ?? null,
-                $p['plazo_entrega'] ?? '',
+                // El plazo del ítem si el proveedor lo dio aparte; si no, el general.
+                ($precio['plazo'] ?? null) ?: ($p['plazo_entrega'] ?? ''),
                 $p['validez_dias'] ?? null,
                 null,
             ];
@@ -268,6 +270,8 @@ class OfertaProveedorController extends Controller
             'lineas' => ['nullable', 'array'],
             'lineas.*.pedido_proveedor_linea_id' => ['nullable', 'integer'],
             'lineas.*.precio_unitario' => ['nullable', 'numeric', 'min:0'],
+            // El plazo de ese ítem, si el proveedor lo da distinto del general.
+            'lineas.*.plazo' => ['nullable', 'string', 'max:60'],
         ]);
 
         $pedido = PedidoProveedor::with('lineas')->findOrFail($datos['pedido_proveedor_id']);
@@ -308,6 +312,7 @@ class OfertaProveedorController extends Controller
                     'descripcion' => $p->descripcion,
                     'cantidad' => $p->cantidad,
                     'precio_unitario' => $precios->get($p->id)['precio_unitario'] ?? null,
+                    'plazo' => filled($precios->get($p->id)['plazo'] ?? null) ? trim($precios->get($p->id)['plazo']) : null,
                 ]);
             }
 

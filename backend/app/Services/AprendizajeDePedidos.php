@@ -438,7 +438,9 @@ class AprendizajeDePedidos
             && str_contains($plano($renglon), $plano($alias))
             && ! Forma::whereRaw('LOWER(nombre) = ?', [$plano($alias)])->exists()
             && ! Unidad::whereRaw('LOWER(codigo) = ?', [$plano($alias)])->exists()
-            && $plano($alias) !== $plano($material->nombre);
+            && $plano($alias) !== $plano($material->nombre)
+            // "ASME SA-790" a secas no es un material: puede ser 2205 o 2507.
+            && ! (NormasDeMaterial::revisar($alias)['falta'] ?? false);
         if (! $valido) {
             return null;
         }

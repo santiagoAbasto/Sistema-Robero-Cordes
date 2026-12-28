@@ -54,7 +54,8 @@ class CapturaDePedidoTest extends TestCase
         $this->assertCount(1, $lineas);
         $this->assertSame('BARRA CUADRADA', $lineas[0]['forma']);
         $this->assertEqualsWithDelta(1000.0, $lineas[0]['largo_mm'], 0.001);
-        $this->assertFalse($lineas[0]['igual_a_lo_pedido']);
+        // Arranca igual a lo pedido: si se cotiza distinto lo decide el equipo (28-12).
+        $this->assertTrue($lineas[0]['igual_a_lo_pedido']);
         $this->assertSame('Acero ASTM A276 420', $lineas[0]['pedido_material']);
     }
 
@@ -134,7 +135,7 @@ class CapturaDePedidoTest extends TestCase
         $this->assertSame('6" (168,3MM) SCH40S', $lineas[0]['dimensiones']);
         // El material que nombro queda como lo que pidio, sin elegir un grado.
         $this->assertSame('AISI 310', $lineas[0]['pedido_material']);
-        $this->assertFalse($lineas[0]['igual_a_lo_pedido']);
+        $this->assertTrue($lineas[0]['igual_a_lo_pedido']);
         // Ni las barras, ni la OT, ni la fecha en la descripcion.
         $this->assertStringNotContainsString('|', $lineas[0]['descripcion']);
         $this->assertStringNotContainsString('9138', $lineas[0]['descripcion']);

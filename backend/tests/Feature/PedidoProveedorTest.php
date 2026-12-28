@@ -143,6 +143,44 @@ class PedidoProveedorTest extends TestCase
         \Illuminate\Support\Facades\Mail::assertSent(\App\Mail\PedidoAProveedor::class, 1);
     }
 
+    /** A uno todo el proyecto y a otro solo un ítem; al del exterior, el correo en inglés (Roberto, 28-12-2026). */
+    public function test_cada_proveedor_recibe_sus_renglones_y_al_exterior_se_le_escribe_en_ingles(): void
+    {
+        $user = User::factory()->create(['role' => 'Administrador']);
+        Sanctum::actingAs($user);
+
+        $todo = $this->proveedor('Metales Uno SRL');
+        $afuera = $this->proveedor('Steel Example Inc');
+        $afuera->update(['pais_id' => \App\Models\Pais::create(['nombre' => 'Estados Unidos'])->id]);
+        $consulta = $this->cotizacionCon($user->id);
+        [$titanio, $platino] = $consulta->lineas()->where('quitada', false)->orderBy('orden')->pluck('id')->all();
+
+        $r = $this->postJson('/api/pedidos-proveedor/varios', [
+            'empresa_ids' => [$todo->id, $afuera->id],
+            'consulta_id' => $consulta->id,
+            'lineas_por_empresa' => [$todo->id => [$titanio, $platino], $afuera->id => [$platino]],
+        ])->assertSuccessful();
+
+        $porProveedor = collect($r->json('data'))->keyBy('proveedor_id');
+        $this->assertSame(2, $porProveedor[$todo->id]['lineas_cuenta']);
+        $this->assertSame(1, $porProveedor[$afuera->id]['lineas_cuenta']);
+        $this->assertSame('Alambre de platino Ø0,5', PedidoProveedor::where('empresa_id', $afuera->id)->firstOrFail()->lineas()->value('descripcion'));
+
+        $pedido = $this->getJson('/api/pedidos-proveedor/'.$porProveedor[$afuera->id]['id'])->assertSuccessful()->json('data');
+        $this->assertSame('en', $pedido['idioma']);
+        $this->assertStringContainsString('Request for quotation', $pedido['correo_en']['mm']['asunto']);
+        $this->assertStringContainsString('delivery time for each item', $pedido['correo_en']['mm']['cuerpo']);
+        $this->assertSame('es', $this->getJson('/api/pedidos-proveedor/'.$porProveedor[$todo->id]['id'])->json('data.idioma'));
+
+        // Sin ningún renglón para un proveedor no se crea nada.
+        $this->postJson('/api/pedidos-proveedor/varios', [
+            'empresa_ids' => [$todo->id],
+            'consulta_id' => $consulta->id,
+            'lineas_por_empresa' => [$todo->id => []],
+        ])->assertStatus(422);
+        $this->assertSame(2, PedidoProveedor::count());
+    }
+
     public function test_el_envio_real_exige_el_mail_del_proveedor(): void
     {
         config(['mail.compras_envio_real' => true]);
@@ -165,7 +203,7 @@ class PedidoProveedorTest extends TestCase
                 'validez_dias' => 15,
                 'plazo_entrega' => '10 días hábiles',
                 'lineas' => [
-                    ['renglon' => 1, 'precio_unitario' => '1.185'], // miles como se escriben acá
+                    ['renglon' => 1, 'precio_unitario' => '1.185', 'plazo' => 'en stock'], // miles como se escriben acá; su plazo aparte
                     ['renglon' => 2, 'precio_unitario' => 999], // no está en el texto
                 ],
             ])]]],
@@ -184,8 +222,19 @@ class PedidoProveedorTest extends TestCase
 
         $this->assertSame($dolar->id, $r->json('data.moneda_id'));
         $this->assertSame(15, $r->json('data.validez_dias'));
-        $this->assertSame([['pedido_proveedor_linea_id' => $pedido->lineas[0]->id, 'precio_unitario' => 1185]], $r->json('data.lineas'));
+        $this->assertSame([['pedido_proveedor_linea_id' => $pedido->lineas[0]->id, 'precio_unitario' => 1185, 'plazo' => 'en stock']], $r->json('data.lineas'));
         $this->assertSame(1, $r->json('data.descartados'));
+
+        // El plazo del ítem se guarda con la oferta y sale en el comparador.
+        $oferta = $this->postJson('/api/ofertas-proveedor', [
+            'pedido_proveedor_id' => $pedido->id,
+            'plazo_entrega' => '10 días hábiles',
+            'lineas' => [['pedido_proveedor_linea_id' => $pedido->lineas[0]->id, 'precio_unitario' => 1185, 'plazo' => 'en stock']],
+        ])->assertSuccessful();
+        $this->assertSame('en stock', $oferta->json('data.lineas.0.plazo'));
+        $this->assertNull($oferta->json('data.lineas.1.plazo'));
+        $items = $this->getJson('/api/ofertas-proveedor/comparador?consulta_id='.$pedido->consulta_id)->assertSuccessful()->json('items');
+        $this->assertSame('en stock', collect($items)->firstWhere('consulta_linea_id', $pedido->lineas[0]->consulta_linea_id)['precios'][$oferta->json('data.id')]['plazo']);
     }
 
     public function test_las_medidas_van_en_pulgadas_y_pies_con_los_milimetros_al_lado(): void
@@ -248,7 +297,7 @@ class PedidoProveedorTest extends TestCase
             'archivo' => \Illuminate\Http\UploadedFile::fake()->createWithContent('oferta.xlsx', $excel),
         ], ['Accept' => 'application/json'])->assertSuccessful();
 
-        $this->assertSame([['pedido_proveedor_linea_id' => $pedido->lineas[0]->id, 'precio_unitario' => 1185]], $r->json('data.lineas'));
+        $this->assertSame([['pedido_proveedor_linea_id' => $pedido->lineas[0]->id, 'precio_unitario' => 1185, 'plazo' => null]], $r->json('data.lineas'));
         // El Excel tiene texto: el precio se comprobó contra lo escrito y queda guardado para la oferta.
         $ruta = $r->json('data.archivo');
         $this->assertStringStartsWith("ofertas/{$pedido->id}/", $ruta);

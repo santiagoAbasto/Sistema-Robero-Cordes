@@ -1,5 +1,5 @@
 import { cx } from '../../components/ui'
-import type { Medidas, PedidoProveedor } from '../../lib/compras'
+import type { Idioma, Medidas, PedidoProveedor } from '../../lib/compras'
 
 /**
  * El correo al proveedor, editable antes de mandarlo. El sistema lo arma solo
@@ -7,11 +7,21 @@ import type { Medidas, PedidoProveedor } from '../../lib/compras'
  * pies según a quién va: a Europa en mm, a Estados Unidos en pulgadas
  * (50 mm se pide como 2"). Se puede tocar todo el texto.
  */
-export type BorradorDeCorreo = { medidas: Medidas; asunto: string; cuerpo: string; para: string }
+export type BorradorDeCorreo = { medidas: Medidas; idioma: Idioma; asunto: string; cuerpo: string; para: string }
+
+/** El correo que arma el sistema en ese idioma y esas medidas. */
+function propuesto(p: PedidoProveedor, idioma: Idioma, medidas: Medidas) {
+  return (idioma === 'en' ? p.correo_en : p.correo_propuesto)[medidas]
+}
 
 export function borradorInicial(p: PedidoProveedor): BorradorDeCorreo {
-  return { medidas: p.medidas, para: '', ...p.correo_propuesto[p.medidas] }
+  return { medidas: p.medidas, idioma: p.idioma, para: '', ...propuesto(p, p.idioma, p.medidas) }
 }
+
+const IDIOMAS: { valor: Idioma; titulo: string; ejemplo: string }[] = [
+  { valor: 'es', titulo: 'Castellano', ejemplo: 'Argentina y Latinoamérica' },
+  { valor: 'en', titulo: 'English', ejemplo: 'Proveedores del exterior' },
+]
 
 const SISTEMAS: { valor: Medidas; titulo: string; ejemplo: string }[] = [
   { valor: 'mm', titulo: 'Milímetros', ejemplo: 'Europa y el resto: Ø50 × 1.000 mm' },
@@ -33,6 +43,32 @@ export function EditorDeCorreo({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1.5">
+        <span className="text-[12px] font-semibold text-muted">Idioma del correo</span>
+        <div className="flex flex-wrap gap-2">
+          {IDIOMAS.map((s) => (
+            <button
+              key={s.valor}
+              type="button"
+              aria-pressed={valor.idioma === s.valor}
+              // Cambiar el idioma rearma el texto: lo que se haya tocado a mano se vuelve a escribir.
+              onClick={() => onCambio({ ...valor, idioma: s.valor, ...propuesto(pedido, s.valor, valor.medidas) })}
+              className={cx(
+                'flex flex-col items-start rounded-[7px] border px-3 py-1.5 text-left transition-colors',
+                valor.idioma === s.valor ? 'border-brand bg-brand-50' : 'border-line-strong hover:bg-app',
+              )}
+            >
+              <span className="text-[12.5px] font-semibold text-ink">{s.titulo}</span>
+              <span className="text-[11px] text-muted">{s.ejemplo}</span>
+            </button>
+          ))}
+        </div>
+        <p className="text-[11px] text-faint">
+          En inglés, el material y la forma salen traducidos de lo más común; lo que quede en castellano corregilo en
+          el texto antes de mandar.
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
         <span className="text-[12px] font-semibold text-muted">Medidas en el correo</span>
         <div className="flex flex-wrap gap-2">
           {SISTEMAS.map((s) => (
@@ -41,7 +77,7 @@ export function EditorDeCorreo({
               type="button"
               aria-pressed={valor.medidas === s.valor}
               // Cambiar el sistema rearma el texto con las medidas convertidas.
-              onClick={() => onCambio({ ...valor, medidas: s.valor, ...pedido.correo_propuesto[s.valor] })}
+              onClick={() => onCambio({ ...valor, medidas: s.valor, ...propuesto(pedido, valor.idioma, s.valor) })}
               className={cx(
                 'flex flex-col items-start rounded-[7px] border px-3 py-1.5 text-left transition-colors',
                 valor.medidas === s.valor ? 'border-brand bg-brand-50' : 'border-line-strong hover:bg-app',

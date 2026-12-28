@@ -11,20 +11,25 @@ namespace App\Services;
  *   Facturas\Electronicas\Fact A Electronica_COR_001000018480.pdf
  *   Notas Debito Credito\Electronicas\NC A Electronica_COR_001000000806.pdf
  *
+ *   Facturas\Electronicas\Fact A Credito Elect_COR_001000000358.pdf
+ *
  * y el remito firmado que se escanea queda como Remitos Escaneados\Remito
  * 0001-00036942.pdf. El numero va en 12 cifras: punto de venta (4) y numero (8).
- * Sin COMPROBANTES_DIR configurado no se busca nada.
+ * Cada letra (A, Crédito A, B) tiene su numerador: con la letra se busca solo
+ * esa; sin ella, solo si hay un único PDF con ese número (Roberto, 28-12-2026:
+ * traía la factura A de otro cliente). Sin COMPROBANTES_DIR no se busca nada.
  */
 class ComprobantesEnRed
 {
-    private const LETRAS = ['A', 'B', 'C', 'E', 'M'];
+    /** La letra que se elige => cómo la escribe el sistema de facturación en el nombre. */
+    public const LETRAS = ['A' => 'A Electronica', 'CrA' => 'A Credito Elect', 'B' => 'B Electronica'];
 
     /**
      * Los PDF que hay de un comprobante: 'emitido' y, si es remito, 'escaneado'.
      *
      * @return array<string, string> que es => ruta
      */
-    public static function pdfs(string $tipo, ?string $numero): array
+    public static function pdfs(string $tipo, ?string $numero, ?string $letra = null): array
     {
         $carpeta = rtrim((string) config('comprobantes.carpeta'), '/\\');
         $doce = self::doceCifras($numero);
@@ -33,9 +38,10 @@ class ComprobantesEnRed
             return [];
         }
 
+        // shortcut: las notas de crédito y débito de Crédito A se suponen "NC A Credito Elect_COR_…"; confirmarlo con un archivo real.
         $electronica = fn (string $dir, string $prefijo) => array_map(
-            fn ($letra) => "{$dir}/{$prefijo} {$letra} Electronica_COR_{$doce}.pdf",
-            self::LETRAS,
+            fn ($nombre) => "{$dir}/{$prefijo} {$nombre}_COR_{$doce}.pdf",
+            isset(self::LETRAS[$letra]) ? [self::LETRAS[$letra]] : array_values(self::LETRAS),
         );
 
         $candidatos = match (true) {
@@ -52,11 +58,11 @@ class ComprobantesEnRed
         $hallados = [];
 
         foreach ($candidatos as $cual => $rutas) {
-            foreach ($rutas as $relativa) {
-                if (is_file($ruta = $carpeta.'/'.$relativa)) {
-                    $hallados[$cual] = $ruta;
-                    break;
-                }
+            $existen = array_values(array_filter(array_map(fn ($r) => $carpeta.'/'.$r, $rutas), 'is_file'));
+
+            // Sin letra y con dos PDF de letras distintas, no se adivina cuál es.
+            if (count($existen) === 1) {
+                $hallados[$cual] = $existen[0];
             }
         }
 

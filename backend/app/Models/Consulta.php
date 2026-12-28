@@ -409,6 +409,12 @@ class Consulta extends Model
         return $this->hasMany(ConsultaComprobante::class)->orderBy('orden')->orderBy('id');
     }
 
+    /** Lo que mandó el cliente: su pedido, su orden de compra. */
+    public function archivos(): HasMany
+    {
+        return $this->hasMany(ConsultaArchivo::class)->orderBy('id');
+    }
+
     /**
      * Qué se compró de una cotización vendida (requiere las líneas cargadas).
      *

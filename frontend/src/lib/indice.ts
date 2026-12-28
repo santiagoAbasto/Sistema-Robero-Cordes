@@ -770,6 +770,8 @@ export async function borrarCampo(id: number) {
 /* ------------------------------------------------------------- consultas */
 
 export interface DatosLinea {
+  /** El renglón como lo escribió el cliente, para compararlo con lo ofrecido. No se imprime. */
+  renglon_cliente?: string | null
   descripcion: string
   /** Como el cliente reconoce el item: su codigo y el numero de su pedido. */
   codigo_cliente?: string | null
@@ -1119,8 +1121,26 @@ export async function guardarNotaInterna(id: number, nota: string): Promise<stri
   return data.mensaje
 }
 
+/** Guarda un archivo que mandó el cliente (su pedido, su orden de compra) con la cotización. */
+export async function agregarArchivoDelCliente(consultaId: number, archivo: File) {
+  const datos = new FormData()
+  datos.append('archivo', archivo)
+  await api.post(`/consultas/${consultaId}/archivos`, datos)
+}
+
+export async function bajarArchivoDelCliente(consultaId: number, archivo: { id: number; nombre: string }) {
+  const { data } = await api.get<Blob>(`/consultas/${consultaId}/archivos/${archivo.id}`, { responseType: 'blob' })
+  const url = URL.createObjectURL(data)
+  const enlace = document.createElement('a')
+  enlace.href = url
+  enlace.download = archivo.nombre
+  enlace.click()
+  URL.revokeObjectURL(url)
+}
+
 export interface DatosDeComprobante {
   tipo: string
+  letra: string
   numero: string
   fecha: string
   nota: string
@@ -1130,6 +1150,7 @@ export interface DatosDeComprobante {
 
 const comprobante = (d: DatosDeComprobante) => ({
   tipo: d.tipo,
+  letra: oNulo(d.letra),
   numero: oNulo(d.numero),
   fecha: oNulo(d.fecha),
   nota: oNulo(d.nota),

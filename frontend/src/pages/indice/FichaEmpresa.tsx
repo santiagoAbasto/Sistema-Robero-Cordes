@@ -413,10 +413,11 @@ export default function FichaEmpresa() {
       {solapa === 'pedidos' && <Historial
         id="pedidos"
         titulo="Pedidos"
-        consultas={empresa.pedidos}
-        ayuda="Ventas de material que ya está en stock. Se descuentan del depósito al confirmarse."
+        consultas={compras(empresa)}
+        ayuda="Todo lo que compró: las cotizaciones vendidas y los pedidos de material en stock, del más nuevo al más viejo."
         accion={empresa.activa ? { texto: '+ Agregar pedido', to: `/empresas/${empresa.id}/agregar?tipo=Pedido` } : undefined}
         empresaId={empresa.id}
+        conTipo
       />}
 
       {solapa === 'observaciones' && <Historial
@@ -515,6 +516,13 @@ const SOLAPAS = ['contactos', 'facturacion', 'condiciones', 'todo', 'cotizacione
 type Solapa = (typeof SOLAPAS)[number]
 
 /** Cotizaciones, pedidos y observaciones en un solo hilo, la más nueva primero. */
+/** Lo que la empresa compró: los pedidos cargados y las cotizaciones vendidas (Roberto, 28-12-2026). */
+function compras(empresa: Empresa): Consulta[] {
+  return [...(empresa.pedidos ?? []), ...(empresa.cotizaciones ?? []).filter((c) => c.estado === 'Vendida')].sort(
+    (a, b) => (b.fecha ?? '').localeCompare(a.fecha ?? '') || b.id - a.id,
+  )
+}
+
 function hiloCompleto(empresa: Empresa): Consulta[] {
   return [...(empresa.cotizaciones ?? []), ...(empresa.pedidos ?? []), ...(empresa.observaciones_empresa ?? [])].sort(
     (a, b) => (b.fecha ?? '').localeCompare(a.fecha ?? '') || b.id - a.id,
@@ -548,7 +556,7 @@ function Solapas({
       n: (empresa.cotizaciones?.length ?? 0) + (empresa.pedidos?.length ?? 0) + (empresa.observaciones_empresa?.length ?? 0),
     },
     { s: 'cotizaciones', texto: 'Cotizaciones', n: empresa.cotizaciones?.length ?? 0 },
-    { s: 'pedidos', texto: 'Pedidos', n: empresa.pedidos?.length ?? 0 },
+    { s: 'pedidos', texto: 'Pedidos', n: compras(empresa).length },
     { s: 'observaciones', texto: 'Observaciones', n: empresa.observaciones_empresa?.length ?? 0 },
   ]
 

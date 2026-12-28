@@ -9,7 +9,9 @@ use App\Models\User;
 use App\Services\ComprobantesEnRed;
 use Database\Seeders\CatalogosSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -153,5 +155,55 @@ class PedidosDeRobertoDiciembreTest extends TestCase
         $this->get("/api/consultas/{$id}/comprobantes/{$comprobantes[2]->id}/pdf/emitido")->assertNotFound();
 
         File::deleteDirectory($carpeta);
+    }
+
+    public function test_la_letra_del_comprobante_elige_su_pdf_y_sin_letra_no_adivina(): void
+    {
+        $carpeta = storage_path('framework/testing/comprobantes-letra');
+        File::deleteDirectory($carpeta);
+        File::ensureDirectoryExists("$carpeta/Facturas/Electronicas");
+        // El mismo número en dos numeradores: la A común es de otro cliente.
+        File::put("$carpeta/Facturas/Electronicas/Fact A Electronica_COR_001000000358.pdf", '%PDF-1.4 otra');
+        File::put("$carpeta/Facturas/Electronicas/Fact A Credito Elect_COR_001000000358.pdf", '%PDF-1.4 credito');
+        config(['comprobantes.carpeta' => $carpeta]);
+
+        $id = $this->emitida->id;
+        $this->postJson("/api/consultas/{$id}/estado", ['estado' => 'Vendida'])->assertOk();
+        $this->postJson("/api/consultas/{$id}/comprobantes", ['tipo' => 'Factura', 'letra' => 'CrA', 'numero' => '0010-00000358'])->assertOk();
+        $this->postJson("/api/consultas/{$id}/comprobantes", ['tipo' => 'Factura', 'numero' => '0010-00000358'])->assertOk();
+        $this->postJson("/api/consultas/{$id}/comprobantes", ['tipo' => 'Factura', 'letra' => 'B', 'numero' => '0010-00000358'])->assertOk();
+        $this->postJson("/api/consultas/{$id}/comprobantes", ['tipo' => 'Factura', 'letra' => 'Z', 'numero' => '1'])->assertStatus(422);
+
+        $comprobantes = Consulta::find($id)->comprobantes()->orderBy('orden')->get();
+        $lista = collect($this->getJson("/api/consultas/{$id}")->json('data.comprobantes'))->keyBy('id');
+        $this->assertSame('CrA', $lista[$comprobantes[0]->id]['letra']);
+        $this->assertSame(['emitido'], $lista[$comprobantes[0]->id]['pdfs']);
+        $this->assertSame([], $lista[$comprobantes[1]->id]['pdfs']);
+        $this->assertSame([], $lista[$comprobantes[2]->id]['pdfs']);
+
+        $pdf = $this->get("/api/consultas/{$id}/comprobantes/{$comprobantes[0]->id}/pdf/emitido")->assertOk();
+        $this->assertSame('%PDF-1.4 credito', $pdf->getFile()->getContent());
+
+        File::deleteDirectory($carpeta);
+    }
+
+    public function test_el_pedido_del_cliente_queda_adjunto_y_se_baja(): void
+    {
+        Storage::fake();
+        $id = $this->emitida->id;
+
+        $this->post("/api/consultas/{$id}/archivos", ['archivo' => UploadedFile::fake()->create('OC cliente.pdf', 20, 'application/pdf')])->assertOk();
+        $this->post("/api/consultas/{$id}/archivos", ['archivo' => UploadedFile::fake()->create('pedido.xlsx', 20)])->assertOk();
+        $this->post("/api/consultas/{$id}/archivos", ['archivo' => UploadedFile::fake()->create('virus.exe', 1)], ['Accept' => 'application/json'])
+            ->assertStatus(422);
+
+        $archivos = $this->getJson("/api/consultas/{$id}")->json('data.archivos');
+        $this->assertSame(['OC cliente.pdf', 'pedido.xlsx'], array_column($archivos, 'nombre'));
+
+        $this->get("/api/consultas/{$id}/archivos/{$archivos[0]['id']}")->assertOk()->assertDownload('OC cliente.pdf');
+
+        // El de otra cotización no se baja por esta.
+        $otra = Consulta::create(['empresa_id' => $this->empresa->id, 'tipo' => 'Cotizacion', 'fecha' => '2026-12-16', 'estado' => 'Borrador', 'usuario_id' => $this->emitida->usuario_id]);
+        $this->get("/api/consultas/{$otra->id}/archivos/{$archivos[0]['id']}")->assertNotFound();
     }
 }

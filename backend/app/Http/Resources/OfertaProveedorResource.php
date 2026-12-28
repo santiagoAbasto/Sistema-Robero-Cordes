@@ -45,6 +45,7 @@ class OfertaProveedorResource extends JsonResource
                     'unidad' => $p?->unidad?->codigo,
                     'medidas' => $p ? $p->medidas() : '',
                     'precio_unitario' => $l->precio_unitario !== null ? (float) $l->precio_unitario : null,
+                    'plazo' => $l->plazo,
                     'importe' => $importe,
                 ];
             })->values()),
