@@ -8,6 +8,7 @@ use App\Models\Material;
 use App\Models\MaterialAlias;
 use App\Models\Unidad;
 use App\Services\Migracion\EnlazadorDeLineas;
+use Illuminate\Support\Str;
 
 /**
  * Separa en lineas el mail o el WhatsApp que mando el cliente.
@@ -208,8 +209,11 @@ class LectorDeSolicitud
         // "Cantidad: 6" en su renglon, antes del item que lo lleva.
         $pendienteCantidad = null;
 
-        foreach ($this->separarRenglones($texto) as $renglon) {
-            $linea = $this->leerRenglon($renglon, $materiales, $formas, $unidades);
+        $renglones = $this->separarRenglones($texto);
+        $items = $this->numerosDeItem($renglones);
+
+        foreach ($renglones as $i => $renglon) {
+            $linea = $this->leerRenglon($items[$i]['resto'] ?? $renglon, $materiales, $formas, $unidades);
 
             if ($linea === null) {
                 $sinReconocer[] = $renglon;
@@ -269,10 +273,37 @@ class LectorDeSolicitud
             }
             $pendienteCantidad = null;
 
+            if (isset($items[$i])) {
+                $linea['item_cliente'] = $items[$i]['item'];
+            }
             $lineas[] = $linea;
         }
 
         return ['lineas' => $lineas, 'sin_reconocer' => $sinReconocer];
+    }
+
+    /**
+     * Una lista numerada «1 Cañería…», «2 Cañería…», «3 Reducción… 2 unidades»: el número del comienzo es
+     * el ítem del cliente, no la cantidad (en la VM la reducción salía con 3 y la chapa con 5). Vale si los
+     * renglones que empiezan con número van 1, 2, 3… seguidos, al menos tres, y lo que sigue al número no
+     * dice cuántas: «3 UN barra» o «2 barras» son cantidades.
+     *
+     * @param  list<string>  $renglones
+     * @return array<int, array{item: string, resto: string}> índice del renglón => su ítem y el resto
+     */
+    private function numerosDeItem(array $renglones): array
+    {
+        $items = [];
+        foreach ($renglones as $i => $renglon) {
+            if (preg_match('/^\s*(\d{1,3})\s*[.)\-–]?\s+(\p{L}+)(.*)$/u', $renglon, $m)
+                && ! isset(self::UNIDADES_ESCRITAS[Str::upper(Str::ascii($m[2]))])
+                && ! preg_match('/s$/iu', $m[2])) {
+                $items[$i] = ['item' => $m[1], 'resto' => $m[2].$m[3]];
+            }
+        }
+        $numeros = array_map(fn ($x) => (int) $x['item'], array_values($items));
+
+        return count($numeros) >= 3 && $numeros === range(1, count($numeros)) ? $items : [];
     }
 
     /**
@@ -885,6 +916,11 @@ class LectorDeSolicitud
         $normalizado = $this->normalizar($renglon);
 
         $forma = $this->buscarForma($normalizado, $renglon, $formas);
+        // «Cobre berilio Ø 40 x 300 mm» no nombra la forma: un diámetro solo, sin tres medidas, es una barra redonda.
+        if ($forma === null && preg_match('/[ØøΦφ⌀]\s*\d|\bDIAM(?:ETRO)?\.?\s*\d/iu', $renglon)
+            && ! preg_match('/\d\s*(?:MM)?\s*[xX×*]\s*\d+(?:[.,]\d+)?\s*(?:MM)?\s*[xX×*]\s*\d/iu', $renglon)) {
+            $forma = $formas->firstWhere('nombre', 'BARRA REDONDA');
+        }
         [$cantidad, $unidad] = $this->buscarCantidad($renglon, $unidades);
         // El rango de largo se lee antes y se saca del renglon: si no, en
         // "Ø 50 largo 2,80 - 3,20 m" el 2,80 entraba como largo, en milimetros.
