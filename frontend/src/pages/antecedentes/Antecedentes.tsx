@@ -247,7 +247,8 @@ export default function Antecedentes() {
           </p>
           <div className="flex flex-wrap gap-2">
             {lineas.map((l, i) => {
-              const material = l.material ?? resp?.resueltos?.[i] ?? null
+              const material =
+                l.material ?? resp?.resueltos?.[i] ?? (resp?.cualquier_material?.includes(i) ? 'Cualquier material' : null)
               const reconocido = Boolean((l.material_id || resp?.resueltos?.[i]) && l.forma_id)
               return (
                 <Chip key={i} tono={reconocido ? 'neutro' : 'ambar'}>
@@ -286,8 +287,15 @@ export default function Antecedentes() {
           {resp.lineas_sin_material > 0 && (
             <Aviso tono="ambar">
               {resp.lineas_sin_material}{' '}
-              {resp.lineas_sin_material === 1 ? 'renglón no tiene' : 'renglones no tienen'} material
-              reconocido, así que no se buscan antecedentes para {resp.lineas_sin_material === 1 ? 'ese' : 'esos'}.
+              {resp.lineas_sin_material === 1 ? 'renglón no tiene' : 'renglones no tienen'} material o forma
+              reconocidos, así que no se buscan antecedentes para {resp.lineas_sin_material === 1 ? 'ese' : 'esos'}.
+            </Aviso>
+          )}
+
+          {resp.cualquier_material?.length > 0 && (
+            <Aviso tono="ambar">
+              {resp.cualquier_material.length === 1 ? 'Un renglón no dice' : `${resp.cualquier_material.length} renglones no dicen`}{' '}
+              el material: buscamos esa forma y medida en cualquier material. Fijate el material de cada línea antes de usarla.
             </Aviso>
           )}
 

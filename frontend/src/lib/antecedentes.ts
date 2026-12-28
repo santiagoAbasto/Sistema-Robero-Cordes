@@ -48,6 +48,8 @@ export type RespuestaDeAntecedentes = {
   resueltos: Record<number, string | null>
   /** Forma más precisa que la leída, que es la que se buscó: {índice: nombre}. */
   formas: Record<number, string>
+  /** Renglones sin material escrito: se buscó esa forma en cualquier material. */
+  cualquier_material: number[]
   mensaje: string
 }
 
