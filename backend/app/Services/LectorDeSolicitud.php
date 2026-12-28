@@ -306,6 +306,9 @@ class LectorDeSolicitud
                 && ! isset(self::UNIDADES_ESCRITAS[Str::upper(Str::ascii($m[2]))])
                 && ! preg_match('/s$/iu', $m[2])) {
                 $items[$i] = ['item' => $m[1], 'resto' => $m[2].$m[3]];
+            } elseif (preg_match('/^\s*(\d{1,3})\s*[.)\-–]?\s+(\d+(?:[.,]\d+)?\s*\p{L}.*)$/u', $renglon, $m)) {
+                // «9 4 unid AISI 304…»: después del ítem, la cantidad.
+                $items[$i] = ['item' => $m[1], 'resto' => $m[2]];
             }
         }
         $numeros = array_map(fn ($x) => (int) $x['item'], array_values($items));
