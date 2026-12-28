@@ -99,22 +99,23 @@ class AprendizajeDePedidos
                     continue;
                 }
                 $consultaId ??= $final->consulta_id;
-                $mal = $this->camposCorregidos($propuesta, $final);
+                $pedido = $this->loQuePidio($final);
+                $mal = $this->camposCorregidos($propuesta, $pedido);
                 $comparadas[] = [
                     'descripcion' => $propuesta['descripcion'],
                     'linea_id' => $final->id,
                     'mal' => $mal,
                     'ia' => Arr::only($propuesta, $mal),
-                    'final' => collect($mal)->mapWithKeys(fn ($c) => [$c => $final->{$c}])->all(),
+                    'final' => Arr::only($pedido, $mal),
                 ];
 
-                $corrigio = fn (string $campo) => in_array($campo, $mal, true) && $final->{$campo};
+                $corrigio = fn (string $campo) => in_array($campo, $mal, true) && ($pedido[$campo] ?? null);
                 array_push($resumen['alias'], ...array_filter([
-                    $corrigio('material_id') ? $this->aprenderMaterial($propuesta['descripcion'], $final->material_id, $lectura) : null,
-                    $corrigio('forma_id') ? $this->aprenderForma($propuesta['descripcion'], $final->forma_id, $lectura) : null,
+                    $corrigio('material_id') ? $this->aprenderMaterial($propuesta['descripcion'], $pedido['material_id'], $lectura) : null,
+                    $corrigio('forma_id') ? $this->aprenderForma($propuesta['descripcion'], $pedido['forma_id'], $lectura) : null,
                     // Con la cantidad cambiada pasaron de barras a kilos: es una cuenta, no cómo se llama la unidad.
                     $corrigio('unidad_venta_id') && ! in_array('cantidad', $mal, true)
-                        ? $this->aprenderUnidad($propuesta['descripcion'], $final->unidad_venta_id, $lectura) : null,
+                        ? $this->aprenderUnidad($propuesta['descripcion'], $pedido['unidad_venta_id'], $lectura) : null,
                 ]));
             }
 
@@ -137,12 +138,13 @@ class AprendizajeDePedidos
     }
 
     /**
-     * Vuelve a comparar las lecturas que no se emparejaron con ninguna cotización. Las revisadas
-     * antes de emparejar por lugar (24-12) quedaron como no guardadas para siempre. No borra nada.
+     * Vuelve a comparar las lecturas de los últimos días con las reglas de ahora: las revisadas antes
+     * de emparejar por lugar (24-12) o de mirar «igual a lo pedido» (28-12) quedaron mal. No borra
+     * nada, y lo ya aprendido no se duplica.
      */
     public function repasar(int $dias = 90): int
     {
-        $lecturas = $this->sinGuardar($dias)->whereNotNull('revisada_el');
+        $lecturas = LecturaDePedido::where('created_at', '>=', now()->subDays($dias))->whereNotNull('revisada_el')->get();
         $lecturas->each->update(['revisada_el' => null, 'resultado' => null, 'consulta_id' => null]);
 
         return $lecturas->count();
@@ -289,16 +291,15 @@ class AprendizajeDePedidos
     }
 
     /** @return list<string> los campos que la persona tuvo que cambiar */
-    private function camposCorregidos(array $propuesta, ConsultaLinea $final): array
+    private function camposCorregidos(array $propuesta, array $pedido): array
     {
         $mal = [];
-        foreach (array_keys(self::CAMPOS) as $campo) {
+        foreach ($pedido as $campo => $b) {
             // Con un rango de largo, el largo guardado es el promedio: no se compara.
             if ($campo === 'largo_mm' && ($propuesta['largo_min_mm'] ?? null) !== null) {
                 continue;
             }
             $a = $propuesta[$campo] ?? null;
-            $b = $final->{$campo};
             $igual = str_ends_with($campo, '_id')
                 ? (int) $a === (int) $b
                 // Una medida que no se leyó se guarda en 0: vacío y 0 son lo mismo, no una corrección.
@@ -309,6 +310,36 @@ class AprendizajeDePedidos
         }
 
         return $mal;
+    }
+
+    /**
+     * Lo que pidió el cliente, como lo dejó la persona: con eso se compara la lectura y de eso se aprende.
+     * En una línea «distinta a lo que pidió» (el lector la deja así cuando no conoce el material) manda lo
+     * pedido donde está escrito: «3 UN» cotizadas en kilos siguen siendo 3 UN, y si anotó que pidió INCONEL 600
+     * y ofrece 625, se aprende 600. Donde lo pedido es el texto del cliente sin reconocer («SUPER DUPLEX 32750»),
+     * vale lo que eligieron para cotizarlo: ese es su nombre en el catálogo.
+     *
+     * @return array<string, mixed> campo => valor, solo los campos que se pueden comparar
+     */
+    private function loQuePidio(ConsultaLinea $final): array
+    {
+        $cotizado = collect(array_keys(self::CAMPOS))->mapWithKeys(fn ($c) => [$c => $final->{$c}])->all();
+        if ($final->igual_a_lo_pedido !== false) {
+            return $cotizado;
+        }
+
+        $pidio = $this->plano((string) $final->pedido_material);
+        $material = $pidio === '' ? null
+            : (Material::get(['id', 'nombre'])->first(fn ($m) => $this->plano($m->nombre) === $pidio)?->id
+                ?? MaterialAlias::get(['material_id', 'alias'])->first(fn ($a) => $this->plano($a->alias) === $pidio)?->material_id);
+
+        // shortcut: las medidas pedidas se guardan por casillero de la forma, no en mm; no se comparan (tampoco se aprenden).
+        return array_filter([
+            'material_id' => $material ?? $cotizado['material_id'],
+            'forma_id' => (filled($final->pedido_forma) ? Forma::where('nombre', $final->pedido_forma)->value('id') : null) ?? $cotizado['forma_id'],
+            'cantidad' => $final->cantidad_pedida,
+            'unidad_venta_id' => $final->unidad_pedida_id,
+        ], fn ($v) => $v !== null);
     }
 
     /**
