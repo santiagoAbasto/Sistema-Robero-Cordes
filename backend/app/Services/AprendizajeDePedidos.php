@@ -3,12 +3,14 @@
 namespace App\Services;
 
 use App\Models\AliasAprendido;
+use App\Models\Consulta;
 use App\Models\ConsultaLinea;
 use App\Models\Forma;
 use App\Models\LecturaDePedido;
 use App\Models\Material;
 use App\Models\MaterialAlias;
 use App\Models\Unidad;
+use App\Models\User;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
@@ -132,6 +134,50 @@ class AprendizajeDePedidos
         }
 
         return $resumen;
+    }
+
+    /**
+     * Vuelve a comparar las lecturas que no se emparejaron con ninguna cotización. Las revisadas
+     * antes de emparejar por lugar (24-12) quedaron como no guardadas para siempre. No borra nada.
+     */
+    public function repasar(int $dias = 90): int
+    {
+        $lecturas = $this->sinGuardar($dias)->whereNotNull('revisada_el');
+        $lecturas->each->update(['revisada_el' => null, 'resultado' => null, 'consulta_id' => null]);
+
+        return $lecturas->count();
+    }
+
+    /**
+     * Por qué no se emparejó cada lectura: qué cotizaciones guardaron ese mismo pedido, con
+     * cuántas líneas y quién. Ninguna: se leyó y no se guardó, o se cambió el texto del pedido.
+     *
+     * @return list<array{fecha: string, quien: ?string, pedido: string, lineas: int, cotizaciones: list<string>}>
+     */
+    public function sinEmparejar(int $dias = 90): array
+    {
+        $plano = fn ($t) => preg_replace('/\s+/u', ' ', trim((string) $t));
+        $nombres = User::pluck('name', 'id');
+        $cotizaciones = Consulta::whereNotNull('solicitud_texto')->where('created_at', '>=', now()->subDays($dias))
+            ->withCount(['lineas' => fn ($q) => $q->whereNull('alternativa_de_id')])
+            ->get(['id', 'numero', 'usuario_id', 'solicitud_texto', 'created_at']);
+
+        return $this->sinGuardar($dias)->map(fn (LecturaDePedido $l) => [
+            'fecha' => $l->created_at->format('d-m H:i'),
+            'quien' => $nombres[$l->usuario_id] ?? null,
+            'pedido' => Str::limit($plano($l->texto), 60),
+            'lineas' => count($l->lineas),
+            'cotizaciones' => $cotizaciones->filter(fn ($c) => $plano($c->solicitud_texto) === $plano($l->texto))
+                ->map(fn ($c) => ($c->numero ?: "#{$c->id}")." ({$c->lineas_count} líneas, ".($nombres[$c->usuario_id] ?? '?').', '.$c->created_at->format('d-m').')')
+                ->values()->all(),
+        ])->values()->all();
+    }
+
+    /** Las lecturas de los últimos días que no se emparejaron (o todavía no), la más vieja primero. */
+    private function sinGuardar(int $dias): Collection
+    {
+        return LecturaDePedido::where('created_at', '>=', now()->subDays($dias))->orderBy('id')->get()
+            ->reject(fn (LecturaDePedido $l) => $l->resultado['guardada'] ?? false);
     }
 
     /**
