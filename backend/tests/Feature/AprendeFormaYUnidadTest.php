@@ -7,6 +7,7 @@ use App\Models\Empresa;
 use App\Models\Forma;
 use App\Models\LecturaDePedido;
 use App\Models\Material;
+use App\Models\Moneda;
 use App\Models\Unidad;
 use App\Models\User;
 use App\Services\AprendizajeDePedidos;
@@ -195,10 +196,43 @@ class AprendeFormaYUnidadTest extends TestCase
             'forma_id' => $this->id(Forma::class, 'nombre', 'PLANCHUELA'), 'cantidad' => 3]);
 
         $this->artisan('ia:aprender', ['--repasar' => true])
-            ->expectsOutputToContain('Lecturas sin emparejar que se vuelven a comparar: 2.')
+            ->expectsOutputToContain('Lecturas que se vuelven a comparar: 2.')
             ->expectsOutputToContain('Aprendí: SOLERA → PLANCHUELA')
             ->expectsOutputToContain('1 línea · «Una búsqueda que nadie guardó» · ninguna cotización guardó este pedido')
             ->assertSuccessful();
         $this->assertSame(1, LecturaDePedido::get()->filter(fn ($l) => $l->resultado['guardada'] ?? false)->count());
+    }
+
+    /**
+     * De principio a fin con una línea «distinta a lo que pidió»: el lector no conoce el material, la persona
+     * anota lo que pidió el cliente y cotiza otra cosa en kilos; se aprende lo pedido y la próxima lectura lo trae.
+     */
+    public function test_distinto_a_lo_pedido_aprende_de_lo_que_pidio_el_cliente(): void
+    {
+        $un = $this->id(Unidad::class, 'codigo', 'UN');
+        $inconel600 = $this->id(Material::class, 'nombre', 'INCONEL 600');
+        $texto = '3 UN BARRA INCO 600 Ø 20';
+        Sanctum::actingAs($this->user);
+
+        // Hace una hora: pegan el pedido y el lector no conoce «INCO 600».
+        $this->travel(-1)->hours();
+        $this->assertNull($this->postJson('/api/consultas/interpretar', ['texto' => $texto])->assertOk()->json('lineas.0.material_id'));
+        // La marcan distinta a lo pedido: anotan que pidió INCONEL 600, 3 UN, y ofrecen Inconel 625 en kilos.
+        $this->postJson('/api/empresas/'.Empresa::create(['nombre' => 'Cliente Ejemplo SA'])->id.'/consultas', [
+            'tipo' => 'Cotizacion', 'fecha' => now()->toDateString(), 'moneda_id' => Moneda::value('id'), 'solicitud_texto' => $texto,
+            'lineas' => [['descripcion' => 'INCONEL 625 BARRA', 'igual_a_lo_pedido' => false,
+                'pedido_material' => 'INCONEL 600', 'cantidad_pedida' => 3, 'unidad_pedida_id' => $un,
+                'material_id' => $this->id(Material::class, 'nombre', 'INCONEL 625'), 'cantidad' => 45, 'unidad_venta_id' => $this->id(Unidad::class, 'codigo', 'KG')]],
+        ])->assertCreated();
+        $this->travelBack();
+
+        config(['services.openai.key' => 'clave-de-prueba', 'services.openai.url' => 'https://ia.test/v1']);
+        Http::fake(['ia.test/*' => Http::response(['choices' => [['message' => ['content' => '{"texto": "INCO 600"}']]]])]);
+        $r = app(AprendizajeDePedidos::class)->revisar();
+
+        // Solo el material estuvo mal: 3 UN cotizadas en kilos siguen siendo lo pedido.
+        $this->assertSame([1, 1], [$r['lineas'], $r['corregidas']]);
+        $this->assertSame(['INCO 600 → INCONEL 600'], $r['alias']);
+        $this->assertSame($inconel600, $this->leer($texto)['material_id']);
     }
 }
