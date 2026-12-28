@@ -26,6 +26,8 @@ class AntecedenteController extends Controller
             // reconocio: el motor lo resuelve contra el catalogo para buscar igual.
             'lineas.*.pedido_material' => ['nullable', 'string', 'max:120'],
             'lineas.*.forma_id' => ['nullable', 'integer'],
+            // El renglón del cliente: puede nombrar una forma más precisa que la leída.
+            'lineas.*.descripcion' => ['nullable', 'string', 'max:2000'],
             'lineas.*.diametro_mm' => ['nullable', 'numeric'],
             'lineas.*.espesor_mm' => ['nullable', 'numeric'],
             'lineas.*.ancho_mm' => ['nullable', 'numeric'],

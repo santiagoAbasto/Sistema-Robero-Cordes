@@ -81,4 +81,15 @@ class BuscadorDeAntecedentesTest extends TestCase
         $vieja = BuscadorDeAntecedentes::claveDeOrden(1, 'Confirmada', 0.90, 1000);
         $this->assertGreaterThan($vieja, $nueva);
     }
+
+    public function test_el_texto_nombra_la_medida_entera_no_un_pedazo(): void
+    {
+        $t = 'TUNGSTENO ALAMBRE TRENZADO 0.76 MM X 3, P/KG';
+        $this->assertTrue(BuscadorDeAntecedentes::textoNombraMedida($t, 0.76));
+        $this->assertTrue(BuscadorDeAntecedentes::textoNombraMedida($t, 3));
+        $this->assertTrue(BuscadorDeAntecedentes::textoNombraMedida('alambre 0,76 x 3', 0.76));
+        $this->assertFalse(BuscadorDeAntecedentes::textoNombraMedida($t, 7.6));
+        $this->assertFalse(BuscadorDeAntecedentes::textoNombraMedida($t, 0.7));
+        $this->assertFalse(BuscadorDeAntecedentes::textoNombraMedida('alambre 30 x 2', 3));
+    }
 }

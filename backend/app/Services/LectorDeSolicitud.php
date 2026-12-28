@@ -1327,6 +1327,44 @@ class LectorDeSolicitud
      * CAÑO, no un PLANO—, y entre iguales el nombre mas largo: "brida ciega"
      * es BRIDA CIEGA y no BRIDA.
      */
+    /** Si el renglón (ya con espacios) nombra esta forma, con su plural. */
+    private function nombraForma(Forma $forma, string $conEspacios): bool
+    {
+        // Menos de cuatro letras no alcanza para distinguir nada.
+        if (mb_strlen($this->normalizar($forma->nombre)) < 4) {
+            return false;
+        }
+
+        // El plural en cada palabra —"barras redondas", "juntas
+        // espiraladas"—, y "1/2" escrito como "media": "media cupla" es la
+        // 1/2 CUPLA, no la CUPLA.
+        $palabras = explode(' ', $this->conEspacios($forma->nombre));
+        $media = ($palabras[0] ?? '') === '1' && ($palabras[1] ?? '') === '2';
+        $patron = ($media ? '(?:1\s+2|MEDIA)\s+' : '')
+            .implode('(?:E?S)?\s+', array_map(fn ($p) => preg_quote($p, '/'), $media ? array_slice($palabras, 2) : $palabras))
+            .'(?:E?S)?';
+
+        return (bool) preg_match('/\b'.$patron.'\b/u', $conEspacios);
+    }
+
+    /**
+     * Una forma del catálogo, activa o no, que nombra la pieza con más precisión
+     * que la leída ("ALAMBRE TRENZADO" donde se leyó ALAMBRE). El historial tiene
+     * las formas del sistema viejo; null si el renglón no dice nada más preciso.
+     */
+    public function formaMasPrecisa(string $renglon, Forma $leida): ?Forma
+    {
+        $conEspacios = $this->conEspacios($renglon);
+        $base = ' '.$this->conEspacios($leida->nombre).' ';
+
+        return Forma::all()
+            ->filter(fn (Forma $f) => $f->id !== $leida->id
+                && str_contains(' '.$this->conEspacios($f->nombre).' ', $base)
+                && $this->nombraForma($f, $conEspacios))
+            ->sortByDesc(fn (Forma $f) => mb_strlen($f->nombre))
+            ->first();
+    }
+
     private function buscarForma(string $normalizado, string $renglon, $formas): ?Forma
     {
         $conEspacios = $this->conEspacios($renglon);
@@ -1334,27 +1372,11 @@ class LectorDeSolicitud
         $puntaje = [-1, 0];
 
         foreach ($formas as $forma) {
-            // Menos de cuatro letras no alcanza para distinguir nada.
-            if (mb_strlen($this->normalizar($forma->nombre)) < 4) {
+            if (! $this->nombraForma($forma, $conEspacios)) {
                 continue;
             }
 
-            $nombre = $this->conEspacios($forma->nombre);
-
-            // El plural en cada palabra —"barras redondas", "juntas
-            // espiraladas"—, y "1/2" escrito como "media": "media cupla" es la
-            // 1/2 CUPLA, no la CUPLA.
-            $palabras = explode(' ', $nombre);
-            $media = ($palabras[0] ?? '') === '1' && ($palabras[1] ?? '') === '2';
-            $patron = ($media ? '(?:1\s+2|MEDIA)\s+' : '')
-                .implode('(?:E?S)?\s+', array_map(fn ($p) => preg_quote($p, '/'), $media ? array_slice($palabras, 2) : $palabras))
-                .'(?:E?S)?';
-
-            if (! preg_match('/\b'.$patron.'\b/u', $conEspacios)) {
-                continue;
-            }
-
-            $este = [empty($forma->campos) ? 0 : 1, mb_strlen($nombre)];
+            $este = [empty($forma->campos) ? 0 : 1, mb_strlen($this->conEspacios($forma->nombre))];
 
             if ($este > $puntaje) {
                 $mejor = $forma;

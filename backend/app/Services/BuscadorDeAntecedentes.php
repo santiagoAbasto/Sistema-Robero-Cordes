@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ConsultaLinea;
+use App\Models\Forma;
 use App\Models\Material;
 use Illuminate\Support\Collection;
 
@@ -15,7 +16,9 @@ use Illuminate\Support\Collection;
  * solo el motor de parecido: una consulta barata sobre consulta_lineas.
  *
  * QUE ES "PARECIDO" (decidido con Santiago el 28-11-2026):
- *  - material y forma IGUALES (un material distinto no es la misma pieza).
+ *  - material y forma IGUALES (un material distinto no es la misma pieza). Si
+ *    el renglón nombra una forma más precisa que la leída, aunque esté inactiva
+ *    ("alambre trenzado" no es alambre), se busca esa (pedido del 23-12-2026).
  *  - las medidas de seccion dentro de una tolerancia (±5% por defecto).
  *  - el LARGO no entra en el parecido: la barra y el cano se cortan a medida,
  *    y filtrar por largo dejaria afuera la misma pieza con otro corte.
@@ -59,6 +62,7 @@ class BuscadorDeAntecedentes
     {
         $sinMaterial = 0;
         $resueltos = [];
+        $precisas = [];
         /** @var array<int,array{consulta: \App\Models\Consulta, cercania: array<int,float>, linea: array<int,ConsultaLinea>}> $porConsulta */
         $porConsulta = [];
 
@@ -79,7 +83,15 @@ class BuscadorDeAntecedentes
                 continue;
             }
 
-            foreach ($this->historicasParecidas($pedido, $excluirConsulta) as $h) {
+            $leida = Forma::find($pedido['forma_id']);
+            $precisa = $leida && filled($pedido['descripcion'] ?? null)
+                ? app(LectorDeSolicitud::class)->formaMasPrecisa((string) $pedido['descripcion'], $leida)
+                : null;
+            if ($precisa) {
+                $precisas[$i] = $precisa->nombre;
+            }
+
+            foreach ($this->historicasParecidas($pedido, $excluirConsulta, $leida, $precisa) as $h) {
                 $cid = $h->consulta_id;
                 $porConsulta[$cid]['consulta'] ??= $h->consulta;
                 $cerc = $this->cercania($pedido, $h);
@@ -111,6 +123,8 @@ class BuscadorDeAntecedentes
             // Que material entendio el motor donde el lector no lo reconocio:
             // {indice del renglon => nombre}, para que la pantalla lo muestre.
             'resueltos' => $this->nombresDe($resueltos),
+            // La forma más precisa que se buscó: {indice del renglon => nombre}.
+            'formas' => $precisas,
         ];
     }
 
@@ -132,31 +146,77 @@ class BuscadorDeAntecedentes
     }
 
     /** Las lineas historicas que podrian ser la misma pieza que este renglon. */
-    private function historicasParecidas(array $pedido, ?int $excluirConsulta): Collection
+    private function historicasParecidas(array $pedido, ?int $excluirConsulta, ?Forma $leida = null, ?Forma $precisa = null): Collection
     {
         $q = ConsultaLinea::query()
             // Solo de cotizaciones vigentes: ni borradas ni anuladas.
             ->whereHas('consulta')
             ->where('material_id', $pedido['material_id'])
-            ->where('forma_id', $pedido['forma_id'])
             ->where('quitada', false)
             ->whereNull('alternativa_de_id');
 
-        foreach (self::MEDIDAS as $m) {
-            $v = isset($pedido[$m]) ? (float) $pedido[$m] : 0.0;
-            if ($v > 0) {
-                $q->whereBetween($m, [$v * (1 - $this->tolerancia), $v * (1 + $this->tolerancia)]);
-            }
+        if ($precisa && $leida) {
+            // En el historial viejo tiene su forma propia; en el nuevo, la general
+            // con la palabra que la distingue ("TRENZADO").
+            $resto = trim(str_replace(mb_strtoupper($leida->nombre), '', mb_strtoupper($precisa->nombre)));
+            $q->where(fn ($w) => $w->where('forma_id', $precisa->id)
+                ->orWhere(fn ($g) => $g->where('forma_id', $leida->id)
+                    ->where(fn ($t) => $t->where('descripcion', 'like', "%{$resto}%")
+                        ->orWhere('caracteristicas', 'like', "%{$resto}%"))));
+        } else {
+            $q->where('forma_id', $pedido['forma_id']);
         }
 
         if ($excluirConsulta) {
             $q->where('consulta_id', '!=', $excluirConsulta);
         }
 
+        $medidas = collect(self::MEDIDAS)
+            ->mapWithKeys(fn (string $m) => [$m => (float) ($pedido[$m] ?? 0)])
+            ->filter(fn (float $v) => $v > 0);
+
+        $conMedidas = clone $q;
+        foreach ($medidas as $m => $v) {
+            $conMedidas->whereBetween($m, [$v * (1 - $this->tolerancia), $v * (1 + $this->tolerancia)]);
+        }
+        $lineas = $this->conRelaciones($conMedidas)->get();
+
+        if ($medidas->isEmpty()) {
+            return $lineas;
+        }
+
+        // Renglones viejos sin las medidas cargadas ("0.76 MM X 3"): cuentan si el
+        // texto nombra cada medida pedida.
+        $sinMedidas = clone $q;
+        foreach (self::MEDIDAS as $m) {
+            $sinMedidas->where(fn ($w) => $w->whereNull($m)->orWhere($m, 0));
+        }
+        foreach ($medidas as $v) {
+            $texto = rtrim(rtrim(number_format($v, 3, '.', ''), '0'), '.');
+            $sinMedidas->where(fn ($w) => $w->where('descripcion', 'like', "%{$texto}%")
+                ->orWhere('descripcion', 'like', '%'.str_replace('.', ',', $texto).'%'));
+        }
+        $porTexto = $this->conRelaciones($sinMedidas)->get()
+            ->filter(fn (ConsultaLinea $l) => $medidas->every(fn (float $v) => self::textoNombraMedida((string) $l->descripcion, $v)));
+
+        return $lineas->concat($porTexto)->sortByDesc('id')->take(self::TOPE_POR_LINEA)->values();
+    }
+
+    private function conRelaciones($q)
+    {
         return $q->with([
             'consulta.empresa', 'consulta.razonSocial', 'consulta.moneda',
             'material', 'forma', 'unidadVenta',
-        ])->latest('id')->limit(self::TOPE_POR_LINEA)->get();
+        ])->latest('id')->limit(self::TOPE_POR_LINEA);
+    }
+
+    /** "0.76 MM X 3" nombra 0,76 y 3, pero no 7,6 ni 0,7. */
+    public static function textoNombraMedida(string $texto, float $medida): bool
+    {
+        [$entero, $decimales] = array_pad(explode('.', rtrim(rtrim(number_format($medida, 3, '.', ''), '0'), '.')), 2, null);
+        $patron = '/(?<![\d.,])'.$entero.($decimales !== null ? '[.,]'.$decimales.'0*' : '(?:[.,]0+)?').'(?![\d]|[.,]\d)/';
+
+        return (bool) preg_match($patron, $texto);
     }
 
     /**
@@ -229,6 +289,8 @@ class BuscadorDeAntecedentes
             'material' => $l->material?->nombre,
             'forma' => $l->forma?->nombre,
             'medidas' => $this->medidasTexto($l),
+            // Sin medidas cargadas, el renglón tal cual: ahí se ve por qué coincide.
+            'texto' => $this->medidasTexto($l) === '' ? $l->descripcion : null,
             'cantidad' => $l->cantidad !== null ? (float) $l->cantidad : null,
             'unidad' => $l->unidadVenta?->codigo,
             'precio_unitario' => $l->precio_unitario !== null ? (float) $l->precio_unitario : null,
