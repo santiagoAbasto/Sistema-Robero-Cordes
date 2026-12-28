@@ -733,4 +733,34 @@ class LectorDeSolicitudTest extends TestCase
         MaterialAlias::create(['material_id' => $noUsar, 'alias' => 'S32205 VIEJO']);
         $this->assertNotSame($noUsar, $this->leer('3 UN BARRA S32205 VIEJO Ø 25')['material_id']);
     }
+
+    /** En una lista numerada 1, 2, 3… el número del comienzo es el ítem del cliente; la cantidad sale del resto. */
+    public function test_en_una_lista_numerada_el_numero_es_el_item_no_la_cantidad(): void
+    {
+        $lineas = $this->lector->interpretar("Cotizar:\n1 Caño sin costura INCONEL 625 Ø 60,3 x 3,91 mm, 2 unidades\n"
+            ."2 Chapa INCONEL 600 espesor 4 mm, 5 unidades\n3 Barra redonda Titanio Ø 12 mm")['lineas'];
+
+        $this->assertSame(['1', '2', '3'], array_column($lineas, 'item_cliente'));
+        $this->assertSame([2.0, 5.0, null], array_map(fn ($l) => $l['cantidad'] === null ? null : (float) $l['cantidad'], $lineas));
+    }
+
+    /** «1 barra», «2 barras», «3 barras»: ahí el número sí es la cantidad. */
+    public function test_una_lista_de_cantidades_no_se_toma_por_items(): void
+    {
+        $lineas = $this->lector->interpretar("Cotizar:\n1 barra INCONEL 625 Ø 20\n2 barras INCONEL 600 Ø 30\n3 barras Titanio Ø 40")['lineas'];
+
+        $this->assertSame([1.0, 2.0, 3.0], array_map(fn ($l) => (float) $l['cantidad'], $lineas));
+        $this->assertSame([], array_filter(array_column($lineas, 'item_cliente')));
+    }
+
+    /** «INCONEL 625 ø40 x 100mm» no nombra la forma: un diámetro solo es una barra redonda. */
+    public function test_un_diametro_sin_forma_es_una_barra_redonda(): void
+    {
+        $barra = Forma::where('nombre', 'BARRA REDONDA')->value('id');
+
+        $this->assertSame($barra, $this->leer('INCONEL 625 ø40 x 100mm')['forma_id']);
+        $this->assertSame($barra, $this->leer('Titanio Ø 40 mm, 2 mtrs')['forma_id']);
+        // Tres medidas no son una barra.
+        $this->assertNotSame($barra, $this->leer('INCONEL 600 Ø 3 x 1000 x 2000')['forma_id']);
+    }
 }
