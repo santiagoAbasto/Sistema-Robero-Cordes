@@ -771,6 +771,22 @@ class LectorDeSolicitudTest extends TestCase
         $this->assertEquals([3.0, 2.5, 320.0, 1000.0], [(float) $s['cantidad'], (float) $s['espesor_mm'], (float) $s['ancho_mm'], (float) $s['largo_mm']]);
     }
 
+    /** «20 chapas de inoxidable AISI 410S de 2,5 mm, 1000 x 2000 (unos 770 kg)» (Roberto, 30-12-2026). */
+    public function test_chapa_inoxidable_con_el_grado_aisi_y_el_espesor_antes_de_la_coma(): void
+    {
+        $acero410s = Material::create(['nombre' => 'Acero AISI 410S', 'activo' => true])->id;
+        Material::create(['nombre' => 'Acero AISI 410', 'activo' => true]);
+        Material::create(['nombre' => 'Acero Inoxidable', 'activo' => true]);
+        $lector = new LectorDeSolicitud();
+
+        $l = $lector->interpretar("Hola, necesito cotizar:\n20 chapas de inoxidable AISI 410S de 2,5 mm, 1000 x 2000 (unos 770 kg)")['lineas'][0];
+
+        $this->assertSame($acero410s, $l['material_id']);
+        $this->assertEquals([20.0, 2.5, 1000.0, 2000.0], [(float) $l['cantidad'], (float) $l['espesor_mm'], (float) $l['ancho_mm'], (float) $l['largo_mm']]);
+        // Dos grados dichos: no se elige ninguno.
+        $this->assertNull($lector->interpretar("Hola, necesito cotizar:\n20 chapas inoxidable AISI 410S o 410 de 2 mm")['lineas'][0]['material_id']);
+    }
+
     /** «1 barra», «2 barras», «3 barras»: ahí el número sí es la cantidad. */
     public function test_una_lista_de_cantidades_no_se_toma_por_items(): void
     {

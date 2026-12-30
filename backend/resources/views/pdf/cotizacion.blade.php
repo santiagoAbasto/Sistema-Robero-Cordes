@@ -155,6 +155,15 @@
             <div class="va">{{ $consulta->moneda?->nombre ?? '—' }}</div>
         </td>
     </tr>
+    {{-- El N° de pedido del portal o la licitación: con eso el cliente la ubica (Roberto, 30-12-2026). --}}
+    @if (filled($consulta->solicitud_nro))
+        <tr>
+            <td colspan="3">
+                <div class="et">Su referencia</div>
+                <div class="va">{{ $consulta->solicitud_nro }}</div>
+            </td>
+        </tr>
+    @endif
 </table>
 
 {{--
