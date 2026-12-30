@@ -266,12 +266,20 @@ class ConsultaEscrituraController extends Controller
     {
         [$viejo, $nuevo] = [$antes?->format('d-m-Y'), $consulta->vence_el?->format('d-m-Y')];
 
-        if ($viejo === null || $nuevo === null || $viejo === $nuevo) {
+        if ($nuevo === null) {
             return;
         }
 
-        foreach ($consulta->condiciones()->where('texto', 'like', "%{$viejo}%")->get() as $condicion) {
-            $condicion->update(['texto' => str_replace($viejo, $nuevo, $condicion->texto)]);
+        foreach ($consulta->condiciones()->get() as $condicion) {
+            // Los borradores de antes del 29-12 traen la fecha de la original, que no coincide con
+            // la suya: por eso también se cambia la del comienzo («{vence}, salvo venta previa…»).
+            $texto = $viejo !== null && str_contains($condicion->texto, $viejo)
+                ? str_replace($viejo, $nuevo, $condicion->texto)
+                : preg_replace('/^\d{2}-\d{2}-\d{4}(?=,)/', $nuevo, $condicion->texto);
+
+            if ($texto !== $condicion->texto) {
+                $condicion->update(['texto' => $texto]);
+            }
         }
     }
 
