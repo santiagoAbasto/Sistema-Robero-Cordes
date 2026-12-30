@@ -216,9 +216,11 @@ class ConsultaEscrituraController extends Controller
             // La que quedó a medio hacer de otro día sale hoy: la validez corre
             // desde hoy, no desde que se empezó (Roberto, 28-12-2026).
             if ($abierta->fecha?->lt(today())) {
+                $antes = $abierta->vence_el;
                 $abierta->fecha = now()->toDateString();
                 $abierta->recalcularVencimiento();
                 $abierta->save();
+                $this->moverVencimiento($abierta, $antes);
             }
 
             return response()->json([
@@ -250,11 +252,27 @@ class ConsultaEscrituraController extends Controller
             $nueva->save();
 
             $this->clonarContenido($consulta, $nueva);
+            // El bloque de validez venía con la fecha de la original: vale los días de validez desde hoy.
+            $this->moverVencimiento($nueva, $consulta->vence_el);
 
             return $nueva;
         });
 
         return (new ConsultaResource($this->recargar($revision)))->response()->setStatusCode(201);
+    }
+
+    /** La fecha de validez escrita en las condiciones pasa de la vieja a la nueva (Roberto, 29-12-2026). */
+    private function moverVencimiento(Consulta $consulta, ?\Carbon\CarbonInterface $antes): void
+    {
+        [$viejo, $nuevo] = [$antes?->format('d-m-Y'), $consulta->vence_el?->format('d-m-Y')];
+
+        if ($viejo === null || $nuevo === null || $viejo === $nuevo) {
+            return;
+        }
+
+        foreach ($consulta->condiciones()->where('texto', 'like', "%{$viejo}%")->get() as $condicion) {
+            $condicion->update(['texto' => str_replace($viejo, $nuevo, $condicion->texto)]);
+        }
     }
 
     /**
@@ -715,7 +733,11 @@ class ConsultaEscrituraController extends Controller
         // Para aprender: lo propuesto se compara después con lo que la persona guarde.
         AprendizajeDePedidos::anotar($texto, $resultado, $request->user()?->id);
         // Sin depender del programador de tareas del servidor: lo pendiente se revisa después de responder.
-        \Illuminate\Support\defer(fn () => app(AprendizajeDePedidos::class)->revisar());
+        // Una vez cada 10 minutos: en el Apache de la VM lo diferido corre ANTES de responder, y repasar las
+        // pendientes en cada lectura dejó «Cargar las líneas» y Antecedentes lentísimos (Roberto, 29-12-2026).
+        if (\Illuminate\Support\Facades\Cache::add('aprendizaje:revisar', true, now()->addMinutes(10))) {
+            \Illuminate\Support\defer(fn () => app(AprendizajeDePedidos::class)->revisar());
+        }
 
         return response()->json([
             'lineas' => $resultado['lineas'],

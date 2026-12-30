@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AliasAprendido;
+use App\Models\ConsultaLinea;
 use App\Models\Empresa;
 use App\Models\Forma;
 use App\Models\Material;
@@ -132,6 +133,25 @@ class AntecedentesDeFormaPrecisaTest extends TestCase
         $this->assertSame([$viejo], array_column($r['antecedentes'], 'consulta_id'));
         $this->assertSame([0], $r['cualquier_material']);
         $this->assertSame('ALAMBRE TRENZADO', $r['formas'][0]);
+        $this->assertSame(0, $r['lineas_sin_material']);
+    }
+
+    /** «tungsteno» a secas: ese material en cualquier forma, también las líneas viejas que lo nombran sin enlazarlo (29-12). */
+    public function test_solo_el_material_busca_en_cualquier_forma(): void
+    {
+        $alambre = $this->cotizacion('Metales Uno SRL', ['forma_id' => $this->alambre, 'descripcion' => 'Tungsteno alambre Ø3', 'diametro_mm' => 3]);
+        // La ayuda pone siempre tungsteno: estas dos se cambian después.
+        $suelto = $this->cotizacion('Aceros Ejemplo SRL', ['forma_id' => null, 'descripcion' => 'TUNGSTENO P/KG (+IVA)']);
+        $molibdeno = $this->cotizacion('Cliente Ejemplo SA', ['forma_id' => $this->alambre, 'descripcion' => 'Molibdeno alambre Ø3']);
+        ConsultaLinea::where('consulta_id', $suelto)->update(['material_id' => null]);
+        ConsultaLinea::where('consulta_id', $molibdeno)->update(['material_id' => Material::firstOrCreate(['nombre' => 'Molibdeno'], ['activo' => true])->id]);
+
+        $r = $this->postJson('/api/antecedentes/buscar', ['lineas' => [
+            ['descripcion' => 'tungsteno', 'pedido_material' => 'tungsteno', 'material_id' => $this->tungsteno, 'forma_id' => null],
+        ]])->assertOk()->json();
+
+        $this->assertEqualsCanonicalizing([$alambre, $suelto], array_column($r['antecedentes'], 'consulta_id'));
+        $this->assertSame('Cualquier forma', $r['formas'][0]);
         $this->assertSame(0, $r['lineas_sin_material']);
     }
 
