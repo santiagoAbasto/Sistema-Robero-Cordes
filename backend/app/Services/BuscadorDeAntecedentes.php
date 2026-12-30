@@ -90,8 +90,11 @@ class BuscadorDeAntecedentes
             // Sin ningún material escrito, se busca la forma en cualquier material (y se avisa).
             // Escrito y sin reconocer, no: traería otro material como si fuera el pedido.
             $deCualquiera = empty($pedido['material_id']) && blank($pedido['pedido_material'] ?? null);
+            // Solo el material, sin forma («indio»): se busca en cualquier forma, y también en las líneas
+            // viejas que lo nombran sin tenerlo enlazado (Roberto, 29-12-2026).
+            $deCualquierForma = ! empty($pedido['material_id']) && empty($pedido['forma_id']);
 
-            if ((empty($pedido['material_id']) && ! $deCualquiera) || empty($pedido['forma_id'])) {
+            if ((empty($pedido['material_id']) && ! $deCualquiera) || (empty($pedido['forma_id']) && ! $deCualquierForma)) {
                 $sinMaterial++;
 
                 continue;
@@ -99,12 +102,16 @@ class BuscadorDeAntecedentes
             if ($deCualquiera) {
                 $cualquierMaterial[] = $i;
             }
+            if ($deCualquierForma) {
+                $precisas[$i] = 'Cualquier forma';
+                $pedido['material_texto'] = trim((string) ($pedido['pedido_material'] ?? '')) ?: Material::whereKey($pedido['material_id'])->value('nombre');
+            }
 
             $leida = Forma::find($pedido['forma_id']);
             $precisa = $leida && filled($pedido['descripcion'] ?? null)
                 ? app(LectorDeSolicitud::class)->formaMasPrecisa((string) $pedido['descripcion'], $leida)
                 : null;
-            if ($precisa || $formaDelTexto) {
+            if ($leida && ($precisa || $formaDelTexto)) {
                 $precisas[$i] = ($precisa ?? $leida)->nombre;
             }
 
@@ -170,7 +177,9 @@ class BuscadorDeAntecedentes
         $q = ConsultaLinea::query()
             // Solo de cotizaciones vigentes: ni borradas ni anuladas.
             ->whereHas('consulta')
-            ->when($pedido['material_id'] ?? null, fn ($q, $m) => $q->where('material_id', $m))
+            ->when($pedido['material_id'] ?? null, fn ($q, $m) => filled($pedido['material_texto'] ?? null)
+                ? $q->where(fn ($w) => $w->where('material_id', $m)->orWhere('descripcion', 'like', '%'.$pedido['material_texto'].'%'))
+                : $q->where('material_id', $m))
             ->where('quitada', false)
             ->whereNull('alternativa_de_id');
 
@@ -182,7 +191,7 @@ class BuscadorDeAntecedentes
                 ->orWhere(fn ($g) => $g->where('forma_id', $leida->id)
                     ->where(fn ($t) => $t->where('descripcion', 'like', "%{$resto}%")
                         ->orWhere('caracteristicas', 'like', "%{$resto}%"))));
-        } else {
+        } elseif (! empty($pedido['forma_id'])) {
             $q->where('forma_id', $pedido['forma_id']);
         }
 

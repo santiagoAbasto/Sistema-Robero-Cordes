@@ -166,7 +166,8 @@ export default function Antecedentes() {
   }
 
   // Reconocido = el lector lo resolvió, o el motor lo resolvió del texto (resueltos).
-  const reconocidas = lineas?.filter((l, i) => (l.material_id || resp?.resueltos?.[i]) && l.forma_id).length ?? 0
+  // Sin forma escrita se busca el material en cualquier forma: también cuenta como reconocido.
+  const reconocidas = lineas?.filter((l, i) => (l.material_id || resp?.resueltos?.[i]) && (l.forma_id || resp?.formas?.[i])).length ?? 0
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-5">
@@ -249,7 +250,7 @@ export default function Antecedentes() {
             {lineas.map((l, i) => {
               const material =
                 l.material ?? resp?.resueltos?.[i] ?? (resp?.cualquier_material?.includes(i) ? 'Cualquier material' : null)
-              const reconocido = Boolean((l.material_id || resp?.resueltos?.[i]) && l.forma_id)
+              const reconocido = Boolean((l.material_id || resp?.resueltos?.[i]) && (l.forma_id || resp?.formas?.[i]))
               return (
                 <Chip key={i} tono={reconocido ? 'neutro' : 'ambar'}>
                   {[material, resp?.formas?.[i] ?? l.forma, l.dimensiones].filter(Boolean).join(' · ') || l.descripcion || '—'}

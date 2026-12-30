@@ -759,6 +759,18 @@ class LectorDeSolicitudTest extends TestCase
         $this->assertSame([2.0, 3.0, 4.0, 5.0], array_map(fn ($l) => (float) $l['cantidad'], $lineas));
     }
 
+    /** «una chapa … de 2,5 mm de 320 mm x 1000 mm»: una es la cantidad, y el espesor va suelto antes de ancho y largo (29-12). */
+    public function test_chapa_con_la_cantidad_en_letras_y_el_espesor_aparte(): void
+    {
+        $l = $this->leer('una chapa en Inconel 625 de 2,5 mm de 320 mm x 1000 mm');
+
+        $this->assertEquals(1.0, (float) $l['cantidad']);
+        $this->assertEquals([2.5, 320.0, 1000.0], [(float) $l['espesor_mm'], (float) $l['ancho_mm'], (float) $l['largo_mm']]);
+        // Dicha en serie sigue igual.
+        $s = $this->leer('3 chapas Inconel 625 2,5 x 320 x 1000 mm');
+        $this->assertEquals([3.0, 2.5, 320.0, 1000.0], [(float) $s['cantidad'], (float) $s['espesor_mm'], (float) $s['ancho_mm'], (float) $s['largo_mm']]);
+    }
+
     /** «1 barra», «2 barras», «3 barras»: ahí el número sí es la cantidad. */
     public function test_una_lista_de_cantidades_no_se_toma_por_items(): void
     {

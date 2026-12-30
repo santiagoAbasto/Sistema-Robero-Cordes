@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Consulta;
+use App\Models\ConsultaCondicion;
 use App\Models\ConsultaLinea;
 use App\Models\Empresa;
 use App\Models\User;
@@ -180,19 +181,26 @@ class NotaComprobantesYCompraParcialTest extends TestCase
     public function test_la_revision_de_una_vieja_vale_desde_hoy(): void
     {
         [$c] = $this->emitidaConTresLineas(); // del 03-11
+        $c->update(['validez_dias' => 7, 'vence_el' => '2026-11-10']);
+        ConsultaCondicion::create(['consulta_id' => $c->id, 'orden' => 1, 'titulo' => 'Validez de Oferta',
+            'texto' => '10-11-2026, salvo venta previa y sujeto a disponibilidad.', 'imprime' => true, 'origen' => 'Manual']);
 
         $rev = $this->getJson('/api/consultas/'.$this->postJson("/api/consultas/{$c->id}/revision")->json('data.id'))->json('data');
 
         $this->assertSame(now()->toDateString(), $rev['fecha']);
-        $this->assertSame(now()->addDays($rev['validez_dias'])->toDateString(), substr($rev['vence_el'], 0, 10));
+        $this->assertSame(now()->addDays(7)->toDateString(), substr($rev['vence_el'], 0, 10));
         $this->assertFalse($rev['esta_vencida']);
+        // El bloque de validez dice hasta cuándo vale la revisión, no la original (Roberto, 29-12).
+        $this->assertSame(now()->addDays(7)->format('d-m-Y').', salvo venta previa y sujeto a disponibilidad.', $rev['condiciones'][0]['texto']);
 
         // La que quedó a medio hacer de otro día: el botón la reabre con fecha de hoy.
         Consulta::whereKey($rev['id'])->update(['fecha' => '2026-11-10', 'vence_el' => '2026-11-17']);
+        ConsultaCondicion::where('consulta_id', $rev['id'])->update(['texto' => '17-11-2026, salvo venta previa y sujeto a disponibilidad.']);
         $this->postJson("/api/consultas/{$c->id}/revision")->assertStatus(409)->assertJsonPath('id', $rev['id']);
         $abierta = Consulta::findOrFail($rev['id']);
         $this->assertSame(now()->toDateString(), $abierta->fecha->toDateString());
         $this->assertFalse($abierta->esta_vencida);
+        $this->assertStringStartsWith(now()->addDays(7)->format('d-m-Y'), $abierta->condiciones()->first()->texto);
     }
 
     public function test_los_tipos_de_comprobante_vienen_de_una_lista_editable(): void

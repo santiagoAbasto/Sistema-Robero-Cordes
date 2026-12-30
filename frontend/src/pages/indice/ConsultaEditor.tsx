@@ -80,6 +80,15 @@ type CondicionForm = {
 }
 
 /** Completa la fecha hasta la que vale la oferta. */
+/** Hasta cuándo vale: la fecha más los días de validez, como «2027-01-05». */
+function venceDe(fecha: string, dias: number | string): string | null {
+  if (!fecha || !dias) return null
+  const d = new Date(fecha)
+  d.setDate(d.getDate() + Number(dias))
+
+  return d.toISOString().slice(0, 10)
+}
+
 function conLaFecha(texto: string, vence: string): string {
   if (!texto.includes('{vence}')) return texto
 
@@ -591,8 +600,13 @@ export default function ConsultaEditor() {
     // validez corre desde que se empezó y puede nacer vencida (Roberto, 28-12-2026).
     const vieja = !!existente.revision_de_id && !existente.emitida && existente.fecha < hoy()
     if (vieja) setAviso(`La revisión se había empezado el ${fmtFecha(existente.fecha)}: la fecha pasó a hoy y la validez corre desde hoy.`)
+    const fecha = vieja ? hoy() : existente.fecha
+    // En un borrador, la fecha escrita en el bloque de validez sigue la fecha y los días de la
+    // primera pantalla, como en una nueva (Roberto, 29-12-2026: la revisión vale 7 días desde hoy).
+    const escrito = !existente.emitida && existente.vence_el ? existente.vence_el.split('-').reverse().join('-') : ''
+    const ahora = (venceDe(fecha, existente.validez_dias) ?? '').split('-').reverse().join('-')
     setCabecera({
-      fecha: vieja ? hoy() : existente.fecha,
+      fecha,
       validez_dias: existente.validez_dias,
       contacto_id: existente.contacto?.id ?? '',
       moneda_id: monedaId,
@@ -618,14 +632,19 @@ export default function ConsultaEditor() {
     setCondiciones(
       (existente.condiciones ?? [])
         .filter((c) => c.titulo !== null || c.origen !== 'Automatica')
-        .map((c) => ({
-          titulo: c.titulo ?? '',
-          texto: c.texto,
-          imprime: c.imprime,
-          aMano: true,
-          // Sin esto, editar una cotización degradaría "De la ficha" a "Manual".
-          deLaFicha: c.origen === 'De la ficha',
-        })),
+        .map((c) => {
+          const plantilla = escrito !== '' && c.texto.includes(escrito) ? c.texto.replaceAll(escrito, '{vence}') : undefined
+
+          return {
+            titulo: c.titulo ?? '',
+            texto: plantilla ? conLaFecha(plantilla, ahora) : c.texto,
+            imprime: c.imprime,
+            aMano: !plantilla,
+            plantilla,
+            // Sin esto, editar una cotización degradaría "De la ficha" a "Manual".
+            deLaFicha: c.origen === 'De la ficha',
+          }
+        }),
     )
     condicionesPropuestas.current = existente.juego_condiciones ?? null
     // Recien cargado no hay nada cambiado: esta es la foto contra la que se
@@ -646,13 +665,7 @@ export default function ConsultaEditor() {
     }))
   }, [esNueva, empresa])
 
-  const venceEl = useMemo(() => {
-    if (!cabecera.fecha || !cabecera.validez_dias) return null
-    const d = new Date(cabecera.fecha)
-    d.setDate(d.getDate() + Number(cabecera.validez_dias))
-
-    return d.toISOString().slice(0, 10)
-  }, [cabecera.fecha, cabecera.validez_dias])
+  const venceEl = useMemo(() => venceDe(cabecera.fecha, cabecera.validez_dias), [cabecera.fecha, cabecera.validez_dias])
 
   // La fecha tal como se escribe en la hoja: 11-09-2026.
   const venceComoSeEscribe = venceEl ? venceEl.split('-').reverse().join('-') : ''

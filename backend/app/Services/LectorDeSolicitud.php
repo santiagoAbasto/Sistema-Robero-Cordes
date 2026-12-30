@@ -1523,11 +1523,16 @@ class LectorDeSolicitud
             return [(float) str_replace(',', '.', $mc[1]), $unidades->firstWhere('codigo', 'UN')];
         }
 
+        $palabras = ['un' => 1, 'una' => 1, 'dos' => 2, 'tres' => 3, 'cuatro' => 4, 'cinco' => 5];
+
         // "= Un tramo de 0,5 Metro": el tramo es la unidad, y "un" es uno.
         if (preg_match('/\b(un|una|dos|tres|cuatro|cinco|\d+)\s+tramos?\b/iu', $renglon, $mt)) {
-            $palabras = ['un' => 1, 'una' => 1, 'dos' => 2, 'tres' => 3, 'cuatro' => 4, 'cinco' => 5];
-
             return [(float) ($palabras[mb_strtolower($mt[1])] ?? $mt[1]), $unidades->firstWhere('codigo', 'UN')];
+        }
+
+        // «una chapa en Hastelloy…», «dos barras…»: la cantidad escrita con letras al comienzo (Roberto, 29-12).
+        if (preg_match('/^\s*(un|una|dos|tres|cuatro|cinco)\s+\p{L}/iu', $renglon, $mw)) {
+            return [(float) $palabras[mb_strtolower($mw[1])], $unidades->firstWhere('codigo', 'UN')];
         }
 
         // "sería 1 unidad XLPE-VitE Ø 90 x 1524mm": lo que se cuenta, en medio del renglon.
@@ -1773,6 +1778,12 @@ class LectorDeSolicitud
           ellos es el espesor depende de la forma.
         */
         $orden = $forma?->ordenEnQueSeEscriben() ?: null;
+
+        // «chapa de 2,5 mm de 320 x 1000 mm»: el espesor va suelto antes de la serie, que es ancho y largo (Roberto, 29-12).
+        if ($espesorDicho === null && count($numeros) === 2 && in_array('width', $orden ?? [], true)
+            && preg_match('/('.$numero.')\s*MM\s*(?:DE\s+)?$/iu', (string) strstr($renglon, (string) $medidas['texto'], true), $e)) {
+            $espesorDicho = $this->aMilimetros($e[1], 'MM', false);
+        }
 
         /*
           Y lo mismo si la forma no declara medidas.
