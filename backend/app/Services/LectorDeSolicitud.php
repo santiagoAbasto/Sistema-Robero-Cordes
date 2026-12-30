@@ -1146,6 +1146,13 @@ class LectorDeSolicitud
             }
         }
 
+        // «inoxidable AISI 410S»: el catálogo lo escribe «Acero AISI 410S», y el «inoxidable» empataba con el
+        // genérico «Acero Inoxidable» (Roberto, 30-12-2026). Con un solo grado dicho se busca también así.
+        if (preg_match_all('/\bAISI\s*(\d{3}[A-Z]{0,2})\b/iu', $limpio, $aisi) === 1
+            && ! preg_match('/\bAISI\s*\d{3}\w*\s*(?:\/|O\s)\s*\d/iu', $limpio)) {
+            $bases[] = 'ACERO AISI '.$aisi[1][0];
+        }
+
         $encontrados = [];
 
         foreach ($bases as $base) {
@@ -1779,9 +1786,10 @@ class LectorDeSolicitud
         */
         $orden = $forma?->ordenEnQueSeEscriben() ?: null;
 
-        // «chapa de 2,5 mm de 320 x 1000 mm»: el espesor va suelto antes de la serie, que es ancho y largo (Roberto, 29-12).
+        // «chapa de 2,5 mm de 320 x 1000 mm» o «de 2,5 mm, 1000 x 2000»: el espesor va suelto antes de la serie,
+        // que es ancho y largo (Roberto, 29 y 30-12).
         if ($espesorDicho === null && count($numeros) === 2 && in_array('width', $orden ?? [], true)
-            && preg_match('/('.$numero.')\s*MM\s*(?:DE\s+)?$/iu', (string) strstr($renglon, (string) $medidas['texto'], true), $e)) {
+            && preg_match('/('.$numero.')\s*MM\s*[,;]?\s*(?:DE\s+)?$/iu', (string) strstr($renglon, (string) $medidas['texto'], true), $e)) {
             $espesorDicho = $this->aMilimetros($e[1], 'MM', false);
         }
 

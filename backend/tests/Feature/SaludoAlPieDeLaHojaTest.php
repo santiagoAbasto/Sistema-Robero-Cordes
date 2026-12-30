@@ -58,4 +58,23 @@ class SaludoAlPieDeLaHojaTest extends TestCase
         $this->assertNotFalse($nombre);
         $this->assertTrue($condiciones < $saludo && $saludo < $nombre, 'condiciones, saludo y nombre, en ese orden');
     }
+
+    /** El N° de pedido del portal o la licitación sale en la hoja (Roberto, 30-12-2026). */
+    public function test_la_hoja_muestra_la_referencia_del_cliente(): void
+    {
+        $consulta = Consulta::create([
+            'empresa_id' => Empresa::create(['nombre' => 'CLIENTE'])->id,
+            'tipo' => 'Cotizacion',
+            'fecha' => '2026-12-30',
+            'estado' => 'Borrador',
+            'usuario_id' => User::factory()->create()->id,
+        ]);
+
+        $this->assertStringNotContainsString('Su referencia', $this->hoja($consulta, collect()));
+
+        $consulta->update(['solicitud_nro' => 'chapa 410s']);
+        $html = $this->hoja($consulta, collect());
+        $this->assertStringContainsString('Su referencia', $html);
+        $this->assertStringContainsString('chapa 410s', $html);
+    }
 }
