@@ -633,7 +633,13 @@ export default function ConsultaEditor() {
       (existente.condiciones ?? [])
         .filter((c) => c.titulo !== null || c.origen !== 'Automatica')
         .map((c) => {
-          const plantilla = escrito !== '' && c.texto.includes(escrito) ? c.texto.replaceAll(escrito, '{vence}') : undefined
+          // Los borradores de antes del 29-12 traen la fecha de la original: se toma la del comienzo.
+          const plantilla =
+            escrito !== '' && c.texto.includes(escrito)
+              ? c.texto.replaceAll(escrito, '{vence}')
+              : !existente.emitida && /^\d{2}-\d{2}-\d{4},/.test(c.texto)
+                ? c.texto.replace(/^\d{2}-\d{2}-\d{4}/, '{vence}')
+                : undefined
 
           return {
             titulo: c.titulo ?? '',

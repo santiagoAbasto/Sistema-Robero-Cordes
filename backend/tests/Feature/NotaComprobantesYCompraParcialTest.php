@@ -195,7 +195,8 @@ class NotaComprobantesYCompraParcialTest extends TestCase
 
         // La que quedó a medio hacer de otro día: el botón la reabre con fecha de hoy.
         Consulta::whereKey($rev['id'])->update(['fecha' => '2026-11-10', 'vence_el' => '2026-11-17']);
-        ConsultaCondicion::where('consulta_id', $rev['id'])->update(['texto' => '17-11-2026, salvo venta previa y sujeto a disponibilidad.']);
+        // Con la fecha de la original, como quedaron los borradores de antes del 29-12.
+        ConsultaCondicion::where('consulta_id', $rev['id'])->update(['texto' => '16-11-2026, salvo venta previa y sujeto a disponibilidad.']);
         $this->postJson("/api/consultas/{$c->id}/revision")->assertStatus(409)->assertJsonPath('id', $rev['id']);
         $abierta = Consulta::findOrFail($rev['id']);
         $this->assertSame(now()->toDateString(), $abierta->fecha->toDateString());
